@@ -326,6 +326,23 @@ progress[hidden] { display: none; }
   gap: 8px;
 }
 
+.check {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--muted);
+  font-size: 0.85rem;
+  padding-bottom: 0.4rem;
+}
+
+.settings-note {
+  margin: 0 0 10px;
+  color: #ead8b4;
+}
+
+.settings-note[hidden],
+#apply-settings[hidden] { display: none; }
+
 #drop {
   position: fixed;
   inset: 12px;

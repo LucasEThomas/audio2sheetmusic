@@ -1,3 +1,4 @@
+import { groupChords } from '../transcribe/score';
 import type { NoteEvent, Score, TimeSignature } from './types';
 
 /** One drawn duration. A note that crosses a barline becomes several tied slots. */
@@ -50,9 +51,9 @@ interface GridNote {
 }
 
 /**
- * Snap a single-voice score onto a sixteenth grid and split it into measures.
- * Overlapping attacks are cut so one voice can draw them. Simultaneous pitches
- * become one chord. This is a placeholder for the later quantization milestone.
+ * Snap one voice onto a sixteenth grid and split it into measures.
+ * Notes that still overlap inside this voice are cut so the voice can be drawn.
+ * Simultaneous pitches become one chord. Polyphony belongs in `buildVoices`.
  */
 export function buildMeasures(score: Score): MeasureSlot[][] {
   if (!(score.bpm > 0) || !Number.isFinite(score.bpm)) {
@@ -136,6 +137,94 @@ function toGrid(events: NoteEvent[], gridSec: number): GridNote[] {
     items.push({ index, length, pitches });
   }
   return items.filter((item) => item.length > 0);
+}
+
+/**
+ * Two voices on the same grid. Onsets that belong together stay a chord in the
+ * upper voice. A note that keeps sounding under other notes, such as a drone,
+ * is the lower voice and is held with ties instead of being cut off.
+ * Each voice in a measure sums to the bar.
+ */
+export function buildVoices(score: Score): MeasureSlot[][][] {
+  const [upper, lower] = splitVoices(score.notes);
+  const upperMeasures = buildMeasures({ ...score, notes: upper });
+  if (lower.length === 0) return upperMeasures.map((measure) => [measure]);
+  const lowerMeasures = buildMeasures({ ...score, notes: lower });
+  const count = Math.max(upperMeasures.length, lowerMeasures.length);
+  const perBar = sixteenthsPerBar(score.timeSignature);
+  const gridSec = 60 / score.bpm / 4;
+  const measures: MeasureSlot[][][] = [];
+  for (let index = 0; index < count; index++) {
+    measures.push([
+      upperMeasures[index] ?? restBar(index, perBar, gridSec),
+      lowerMeasures[index] ?? restBar(index, perBar, gridSec),
+    ]);
+  }
+  return measures;
+}
+
+/** Upper voice, then lower voice. The lower list is empty when one voice is enough. */
+export function splitVoices(notes: NoteEvent[]): [NoteEvent[], NoteEvent[]] {
+  const events = groupChords(notes);
+  const upper: NoteEvent[] = [];
+  const lower: NoteEvent[] = [];
+  const sorted = [...events].sort((a, b) => a.start - b.start || averagePitch(b) - averagePitch(a));
+  for (const note of sorted) {
+    const top = upper[upper.length - 1];
+    const bottom = lower[lower.length - 1];
+    const hitsTop = overlaps(note, top);
+    const hitsBottom = overlaps(note, bottom);
+    if (!hitsTop) {
+      upper.push(note);
+      continue;
+    }
+    if (!hitsBottom && averagePitch(note) > averagePitch(top) && !overlaps(top, bottom)) {
+      upper.pop();
+      lower.push(top);
+      upper.push(note);
+      continue;
+    }
+    lower.push(note);
+  }
+  return [upper, lower];
+}
+
+function overlaps(a: NoteEvent | undefined, b: NoteEvent | undefined): boolean {
+  if (!a || !b) return false;
+  return a.start < b.start + b.duration - 1e-3 && b.start < a.start + a.duration - 1e-3;
+}
+
+function averagePitch(note: NoteEvent | undefined): number {
+  if (!note || note.pitches.length === 0) return 0;
+  return note.pitches.reduce((sum, pitch) => sum + pitch, 0) / note.pitches.length;
+}
+
+function restBar(measureIndex: number, perBar: number, gridSec: number): MeasureSlot[] {
+  const slots: MeasureSlot[] = [];
+  let left = perBar;
+  let index = measureIndex * perBar;
+  while (left > 0) {
+    const room = perBar - (index % perBar);
+    let take = 0;
+    for (const size of DURATION_CATALOG) {
+      if (size <= left && size <= room) {
+        take = size;
+        break;
+      }
+    }
+    if (take === 0) throw new Error('Could not fill a bar with rests');
+    slots.push({
+      kind: 'rest',
+      sixteenths: take,
+      pitches: [],
+      startSec: roundSec(index * gridSec),
+      endSec: roundSec((index + take) * gridSec),
+      tieToNext: false,
+    });
+    left -= take;
+    index += take;
+  }
+  return slots;
 }
 
 function roundSec(value: number): number {
