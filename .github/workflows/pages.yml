@@ -32,6 +32,22 @@ jobs:
             echo "legacy/whole_song.mp3 must not be published"
             exit 1
           fi
+      - name: Ship the transcription model with the site
+        run: |
+          test -s dist/models/basic-pitch/model.json
+          test -s dist/models/basic-pitch/group1-shard1of1.bin
+          test -s dist/vendor/tfjs/tfjs-backend-wasm.wasm
+          test -s dist/vendor/tfjs/tfjs-backend-wasm-simd.wasm
+          # The transcription worker and the shipped weights must not point at a CDN.
+          # VexFlow's font table mentions jsDelivr; that string is not the model.
+          if grep -R -E 'unpkg\.com|jsdelivr\.net|tfhub\.dev|storage\.googleapis\.com' dist/models dist/vendor; then
+            echo "model assets reference a third-party host"
+            exit 1
+          fi
+          if grep -l tfjs-backend-wasm dist/assets/worker-*.js | xargs grep -E 'unpkg\.com|tfhub\.dev|storage\.googleapis\.com'; then
+            echo "the transcription worker references a third-party host"
+            exit 1
+          fi
       - uses: actions/upload-pages-artifact@v3
         with:
           path: dist

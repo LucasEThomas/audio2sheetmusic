@@ -12,18 +12,19 @@
   <body>
     <div id="app">
       <header class="top">
-        <p class="eyebrow">Milestone 1</p>
+        <p class="eyebrow">In the browser</p>
         <h1>Audio to sheet music</h1>
         <p class="lede">
-          Load a recording, look at the whole clip on a musical spectrogram, and read a note list.
-          The staff is demo notation, not a transcription — pitch detection comes later, and it will
-          run in the browser.
+          Load a recording. Spotify Basic Pitch transcribes it on this device, including double-stops,
+          and draws the notes on the spectrogram. Drag a box when a pitch or a time is a little off.
+          Nothing is sent to a transcription service.
         </p>
       </header>
 
       <section class="panel" aria-label="Audio source">
         <div class="source-row">
           <button type="button" id="sample">Sample fiddle clip</button>
+          <button type="button" id="double-stop" title="Synthesize A4 and E5 sounding together">Double-stop</button>
           <label class="file">
             Choose file
             <input id="file" type="file" accept="audio/*,.mp3,.wav,.ogg,.oga,.flac,.m4a,.aac,.webm,.mp4" />
@@ -48,22 +49,45 @@
           </label>
         </details>
         <p id="status" role="status"></p>
+        <progress id="progress" max="1" value="0" hidden></progress>
       </section>
 
       <section class="panel transport" aria-label="Playback">
         <button type="button" id="play" disabled>Play</button>
         <input id="seek" type="range" min="0" max="1000" value="0" step="1" disabled aria-label="Seek" />
         <span id="clock">0:00.0 / 0:00.0</span>
-        <span id="readout">Click the spectrogram to seek. The pitch under the cursor is the scale later editing will use.</span>
+        <span id="readout">Drag a box to correct it. Click empty space to add a note. The time ruler seeks.</span>
       </section>
 
       <section class="panel" aria-label="Spectrogram">
         <div class="section-head">
           <h2>Spectrogram</h2>
           <p>
-            Log frequency, one band per fraction of a semitone, from F3 through C8.
-            Amber lines are the violin open strings G, D, A, and E. Time runs left to right with the playhead.
+            Teal boxes are the transcribed notes, lined up with the pitch grid. Drag a box to move it
+            in time, drag it up or down to change pitch (it snaps to the nearest semitone), and drag
+            either edge to change its length. Click empty space to add a note. Delete removes the
+            selection. Arrow keys nudge the selected note; shift plus left or right changes its length.
+            The time ruler seeks. A note under the playhead turns amber.
           </p>
+        </div>
+        <div class="toolbar" aria-label="Transcription sensitivity">
+          <label class="knob">
+            <span>Onset <output id="onset-value" for="onset">0.50</output></span>
+            <input id="onset" type="range" min="0.05" max="0.95" step="0.01" value="0.5" title="How sure the model must be before a note starts" />
+          </label>
+          <label class="knob">
+            <span>Frame <output id="frame-value" for="frame">0.30</output></span>
+            <input id="frame" type="range" min="0.05" max="0.95" step="0.01" value="0.3" title="How strongly a pitch must keep sounding to hold the note" />
+          </label>
+          <label class="knob">
+            <span>Minimum length <output id="min-length-value" for="min-length">128 ms</output></span>
+            <input id="min-length" type="range" min="40" max="400" step="10" value="128" title="Drop notes shorter than this" />
+          </label>
+          <div class="toolbar-buttons">
+            <button type="button" id="undo" disabled>Undo</button>
+            <button type="button" id="redo" disabled>Redo</button>
+            <button type="button" id="delete-note" disabled>Delete note</button>
+          </div>
         </div>
         <div class="spec" id="spec">
           <div class="pitch-axis" id="pitch-axis"></div>
@@ -73,7 +97,7 @@
                 <canvas id="bitmap"></canvas>
                 <canvas id="overlay"></canvas>
               </div>
-              <div class="time-ruler" id="ruler"></div>
+              <div class="time-ruler" id="ruler" title="Click or drag to seek"></div>
             </div>
           </div>
         </div>
@@ -83,11 +107,47 @@
         <div class="section-head">
           <h2>Staff</h2>
           <p>
-            Drawn with VexFlow from a list of notes. Each note has one or more pitches, a start, and a duration.
-            The double-stops are chords. The highlight follows playback.
+            The same notes, quantized to sixteenths at the tempo below. Pitches that start together
+            are written as a chord. The highlight follows the written rhythm, which sits on the grid
+            rather than on the raw box. Long tunes wrap onto more systems; scroll this panel to read them.
           </p>
         </div>
-        <div id="staff"></div>
+        <div class="toolbar" aria-label="Score settings">
+          <label class="knob">
+            <span>Tempo</span>
+            <input id="bpm" type="number" min="40" max="240" step="1" value="120" aria-label="Tempo in quarter notes per minute" />
+          </label>
+          <label class="knob">
+            <span>Key</span>
+            <select id="key" aria-label="Key signature">
+              <option value="C">C major</option>
+              <option value="G">G major</option>
+              <option value="D" selected>D major</option>
+              <option value="A">A major</option>
+              <option value="E">E major</option>
+              <option value="F">F major</option>
+              <option value="Bb">B-flat major</option>
+              <option value="Eb">E-flat major</option>
+              <option value="Am">A minor</option>
+              <option value="Em">E minor</option>
+              <option value="Bm">B minor</option>
+              <option value="Dm">D minor</option>
+              <option value="Gm">G minor</option>
+            </select>
+          </label>
+          <label class="knob">
+            <span>Meter</span>
+            <select id="meter" aria-label="Time signature">
+              <option value="4/4" selected>4/4</option>
+              <option value="3/4">3/4</option>
+              <option value="2/4">2/4</option>
+              <option value="6/8">6/8</option>
+            </select>
+          </label>
+        </div>
+        <div id="staff">
+          <p class="staff-wait">Notes show up here after the clip is transcribed.</p>
+        </div>
       </section>
     </div>
     <div id="drop" hidden>Drop an audio file to load it</div>

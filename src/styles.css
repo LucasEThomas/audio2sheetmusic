@@ -225,6 +225,7 @@ details p {
   position: relative;
   cursor: crosshair;
   touch-action: none;
+  user-select: none;
 }
 
 .canvases canvas { display: block; }
@@ -240,6 +241,7 @@ details p {
   position: relative;
   height: 22px;
   border-top: 1px solid #3a322b;
+  cursor: pointer;
 }
 
 .time-ruler span {
@@ -257,7 +259,8 @@ details p {
   background: var(--paper);
   border-radius: 14px;
   min-height: 180px;
-  overflow-x: auto;
+  max-height: 70vh;
+  overflow: auto;
 }
 
 #staff svg { display: block; }
@@ -266,6 +269,61 @@ details p {
   margin: 0;
   padding: 16px;
   color: #7f1d1d;
+}
+
+.staff-wait {
+  margin: 0;
+  padding: 22px 16px;
+  color: #5c5348;
+}
+
+progress {
+  width: min(420px, 100%);
+  height: 8px;
+  margin-top: 8px;
+  accent-color: var(--amber);
+}
+
+progress[hidden] { display: none; }
+
+.toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px 18px;
+  align-items: end;
+  margin: 0 0 12px;
+}
+
+.knob {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  color: var(--muted);
+  font-size: 0.85rem;
+}
+
+.knob output,
+.knob span { font-variant-numeric: tabular-nums; }
+
+.knob output { color: var(--ink); }
+
+.knob input[type="range"] { width: 150px; }
+
+.knob select,
+.knob input[type="number"] {
+  background: #120f0c;
+  color: var(--ink);
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  padding: 0.35rem 0.75rem;
+}
+
+.knob input[type="number"] { width: 5.5rem; }
+
+.toolbar-buttons {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
 }
 
 #drop {

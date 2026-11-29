@@ -1,25 +1,58 @@
 import { decodeAudio, looksLikeHtml, mixToMono } from './audio/buffer';
 import { loadRemoteAudio, readAudioFile } from './audio/import';
 import { AudioPlayer } from './audio/player';
+import { synthesizeDoubleStop } from './audio/synth';
 import { formatTime } from './format';
-import { demoScore } from './notation/demo';
-import { createStaff } from './notation/staff';
 import { midiToNoteName } from './notation/pitch';
+import { createStaff } from './notation/staff';
+import type { NoteEvent, Score, TimeSignature } from './notation/types';
 import { makeViewport } from './spectrogram/scale';
-import { createSpectrogram } from './spectrogram/view';
+import { createSpectrogram, type NoteEdit, type SpectrogramNote } from './spectrogram/view';
 import { renderSpectrogram } from './spectrogram/workerClient';
+import type { TranscribeProgress, Transcriber } from './transcribe/client';
+import { DEFAULT_DECODE, type DecodeOptions, type ModelMatrices } from './transcribe/constants';
+import {
+  addNote,
+  deleteNote,
+  EditHistory,
+  moveNote,
+  nudgeNote,
+  nudgeNoteLength,
+  resizeNoteEnd,
+  resizeNoteStart,
+  sameMusic,
+} from './transcribe/edit';
+import { estimateBpm, estimateKey, prepareForStaff } from './transcribe/score';
 import './styles.css';
 
 const HELPER_KEY = 'audio2sheet.helper';
 const SAMPLE_URL = `${import.meta.env.BASE_URL}short_fiddle_part.mp3`;
 
+const KEY_LABELS: Record<string, string> = {
+  C: 'C major',
+  G: 'G major',
+  D: 'D major',
+  A: 'A major',
+  E: 'E major',
+  F: 'F major',
+  Bb: 'B-flat major',
+  Eb: 'E-flat major',
+  Am: 'A minor',
+  Em: 'E minor',
+  Bm: 'B minor',
+  Dm: 'D minor',
+  Gm: 'G minor',
+};
+
 const sampleButton = mustGet<HTMLButtonElement>('sample');
+const doubleStopButton = mustGet<HTMLButtonElement>('double-stop');
 const fileInput = mustGet<HTMLInputElement>('file');
 const urlForm = mustGet<HTMLFormElement>('url-form');
 const urlInput = mustGet<HTMLInputElement>('url');
 const helperDetails = mustGet<HTMLDetailsElement>('helper-details');
 const helperInput = mustGet<HTMLInputElement>('helper');
 const statusEl = mustGet<HTMLParagraphElement>('status');
+const progressEl = mustGet<HTMLProgressElement>('progress');
 const playButton = mustGet<HTMLButtonElement>('play');
 const seekInput = mustGet<HTMLInputElement>('seek');
 const clock = mustGet<HTMLSpanElement>('clock');
@@ -27,6 +60,18 @@ const readout = mustGet<HTMLSpanElement>('readout');
 const drop = mustGet<HTMLDivElement>('drop');
 const staffRoot = mustGet<HTMLDivElement>('staff');
 const specScroll = mustGet<HTMLDivElement>('spec-scroll');
+const onsetInput = mustGet<HTMLInputElement>('onset');
+const frameInput = mustGet<HTMLInputElement>('frame');
+const minLengthInput = mustGet<HTMLInputElement>('min-length');
+const onsetValue = mustGet<HTMLOutputElement>('onset-value');
+const frameValue = mustGet<HTMLOutputElement>('frame-value');
+const minLengthValue = mustGet<HTMLOutputElement>('min-length-value');
+const bpmInput = mustGet<HTMLInputElement>('bpm');
+const keySelect = mustGet<HTMLSelectElement>('key');
+const meterSelect = mustGet<HTMLSelectElement>('meter');
+const undoButton = mustGet<HTMLButtonElement>('undo');
+const redoButton = mustGet<HTMLButtonElement>('redo');
+const deleteButton = mustGet<HTMLButtonElement>('delete-note');
 
 const player = new AudioPlayer();
 const staff = createStaff(staffRoot);
@@ -40,9 +85,30 @@ const spectrogram = createSpectrogram({
   ruler: mustGet('ruler'),
 });
 
+interface Engine {
+  transcriber: Transcriber;
+  decodeNotes: (output: ModelMatrices, options: DecodeOptions) => NoteEvent[];
+}
+
+let enginePromise: Promise<Engine> | null = null;
+let transcriber: Transcriber | null = null;
 let loadToken = 0;
 let seekHeld = false;
 let raf = 0;
+let audioName = '';
+let sampleRate = 0;
+let notes: NoteEvent[] = [];
+let history = new EditHistory([]);
+let selectedId: string | null = null;
+let gestureBase: NoteEvent[] | null = null;
+let dragging = false;
+let bpm = 120;
+let keySignature = 'D';
+let meter: TimeSignature = { beats: 4, beatValue: 4 };
+let bpmTouched = false;
+let keyTouched = false;
+let transcribeState: 'idle' | 'running' | 'done' | 'error' = 'idle';
+let knobTimer = 0;
 
 helperInput.value = readHelper();
 helperInput.addEventListener('change', () => {
@@ -58,22 +124,21 @@ helperInput.addEventListener('change', () => {
 sampleButton.addEventListener('click', () => {
   void loadSample();
 });
-
+doubleStopButton.addEventListener('click', () => {
+  void loadDoubleStop();
+});
 fileInput.addEventListener('change', () => {
   const file = fileInput.files?.[0];
   fileInput.value = '';
   if (file) void loadFile(file);
 });
-
 urlForm.addEventListener('submit', (event) => {
   event.preventDefault();
   void loadUrl(urlInput.value);
 });
-
 playButton.addEventListener('click', () => {
   void togglePlayback();
 });
-
 seekInput.addEventListener('pointerdown', () => {
   seekHeld = true;
 });
@@ -89,16 +154,81 @@ seekInput.addEventListener('input', () => {
   paint(time, false);
 });
 
+for (const input of [onsetInput, frameInput, minLengthInput]) {
+  input.addEventListener('input', scheduleDecode);
+}
+bpmInput.addEventListener('input', () => {
+  bpmTouched = true;
+  const value = Number(bpmInput.value);
+  if (!(value >= 40 && value <= 240)) return;
+  bpm = value;
+  spectrogram.setDefaultDuration(eighthNote());
+  renderScore();
+  if (transcribeState === 'done') setStatus(describeClip());
+});
+keySelect.addEventListener('change', () => {
+  keyTouched = true;
+  keySignature = keySelect.value;
+  renderScore();
+  if (transcribeState === 'done') setStatus(describeClip());
+});
+meterSelect.addEventListener('change', () => {
+  meter = meterFrom(meterSelect.value);
+  renderScore();
+});
+undoButton.addEventListener('click', undo);
+redoButton.addEventListener('click', redo);
+deleteButton.addEventListener('click', deleteSelected);
+
 spectrogram.onSeek = (time) => {
   player.seek(time);
   paint(player.currentTime, false);
 };
 spectrogram.onHover = (info) => {
   if (!info) {
-    readout.textContent = 'Click the spectrogram to seek. The pitch under the cursor is the scale later editing will use.';
+    readout.textContent = 'Drag a box to correct it. Click empty space to add a note. The time ruler seeks.';
+    return;
+  }
+  const note = info.noteId ? notes.find((item) => item.id === info.noteId) : undefined;
+  if (note) {
+    const confidence = note.confidence == null ? '' : ` · ${Math.round(note.confidence * 100)}%`;
+    readout.textContent = `${formatTime(note.start)} · ${midiToNoteName(note.pitches[0] ?? info.midi)} · ${note.duration.toFixed(2)}s${confidence}`;
     return;
   }
   readout.textContent = `${formatTime(info.time)} · ${midiToNoteName(info.midi)} · ${info.frequency.toFixed(1)} Hz`;
+};
+spectrogram.onSelect = (id) => {
+  selectedId = id;
+  updateButtons();
+};
+spectrogram.onEdit = (edit, phase) => {
+  if (phase === 'start') {
+    gestureBase = notes;
+    dragging = true;
+    selectedId = edit.id;
+    spectrogram.setNotes(toBoxes(notes), selectedId);
+    updateButtons();
+    return;
+  }
+  if (phase === 'cancel') {
+    dragging = false;
+    if (gestureBase) notes = gestureBase;
+    gestureBase = null;
+    spectrogram.setNotes(toBoxes(notes), selectedId);
+    updateButtons();
+    return;
+  }
+  const source = gestureBase ?? notes;
+  const next = applyEdit(source, edit);
+  if (phase === 'preview') {
+    notes = next.notes;
+    spectrogram.setNotes(toBoxes(notes), selectedId);
+    return;
+  }
+  dragging = false;
+  gestureBase = null;
+  selectedId = next.selectedId;
+  showNotes(next.notes, 'commit');
 };
 
 player.onEnded = () => {
@@ -108,11 +238,60 @@ player.onEnded = () => {
 
 window.addEventListener('keydown', (event) => {
   const target = event.target;
-  if (target instanceof HTMLElement && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA')) return;
+  if (target instanceof HTMLElement && target.closest('input, textarea, select, button')) return;
+  if ((event.metaKey || event.ctrlKey) && event.code === 'KeyZ') {
+    event.preventDefault();
+    if (event.shiftKey) redo();
+    else undo();
+    return;
+  }
+  if ((event.metaKey || event.ctrlKey) && event.code === 'KeyY') {
+    event.preventDefault();
+    redo();
+    return;
+  }
   if (event.code === 'Space') {
     event.preventDefault();
     void togglePlayback();
-  } else if (event.code === 'ArrowLeft') {
+    return;
+  }
+  if (event.code === 'Delete' || event.code === 'Backspace') {
+    event.preventDefault();
+    deleteSelected();
+    return;
+  }
+  const step = 60 / bpm / 4;
+  if (selectedId && event.code === 'ArrowUp') {
+    event.preventDefault();
+    showNotes(nudgeNote(notes, selectedId, 1, 0, player.duration), 'commit');
+    return;
+  }
+  if (selectedId && event.code === 'ArrowDown') {
+    event.preventDefault();
+    showNotes(nudgeNote(notes, selectedId, -1, 0, player.duration), 'commit');
+    return;
+  }
+  if (selectedId && event.shiftKey && event.code === 'ArrowLeft') {
+    event.preventDefault();
+    showNotes(nudgeNoteLength(notes, selectedId, -step, player.duration), 'commit');
+    return;
+  }
+  if (selectedId && event.shiftKey && event.code === 'ArrowRight') {
+    event.preventDefault();
+    showNotes(nudgeNoteLength(notes, selectedId, step, player.duration), 'commit');
+    return;
+  }
+  if (selectedId && event.code === 'ArrowLeft') {
+    event.preventDefault();
+    showNotes(nudgeNote(notes, selectedId, 0, -step, player.duration), 'commit');
+    return;
+  }
+  if (selectedId && event.code === 'ArrowRight') {
+    event.preventDefault();
+    showNotes(nudgeNote(notes, selectedId, 0, step, player.duration), 'commit');
+    return;
+  }
+  if (event.code === 'ArrowLeft') {
     event.preventDefault();
     player.seek(player.currentTime - 0.25);
     paint(player.currentTime, false);
@@ -153,11 +332,8 @@ async function boot(): Promise<void> {
   await document.fonts.load('16px Bravura');
   await document.fonts.load('16px Academico');
   await document.fonts.ready;
-  try {
-    staff.setScore(demoScore);
-  } catch (error) {
-    setStatus(error instanceof Error ? error.message : 'Could not draw the staff.', true);
-  }
+  syncKnobLabels();
+  spectrogram.setDefaultDuration(eighthNote());
   await loadSample();
 }
 
@@ -174,6 +350,15 @@ async function loadSample(): Promise<void> {
     if (token !== loadToken) return;
     setStatus(error instanceof Error ? error.message : 'Could not load the sample.', true);
   }
+}
+
+async function loadDoubleStop(): Promise<void> {
+  const token = ++loadToken;
+  setStatus('Synthesizing an A4 and E5 double-stop…');
+  const tone = synthesizeDoubleStop();
+  const buffer = player.context.createBuffer(1, tone.samples.length, tone.sampleRate);
+  buffer.copyToChannel(new Float32Array(tone.samples), 0);
+  await useBuffer(buffer, 'Double-stop A4 + E5', token);
 }
 
 async function loadFile(file: File): Promise<void> {
@@ -219,6 +404,19 @@ async function useAudio(data: ArrayBuffer, name: string, token: number): Promise
     return;
   }
   if (token !== loadToken) return;
+  await useBuffer(buffer, name, token);
+}
+
+async function useBuffer(buffer: AudioBuffer, name: string, token: number): Promise<void> {
+  audioName = name;
+  sampleRate = buffer.sampleRate;
+  bpmTouched = false;
+  keyTouched = false;
+  selectedId = null;
+  gestureBase = null;
+  dragging = false;
+  notes = [];
+  history.reset([]);
   player.load(buffer);
   playButton.disabled = false;
   seekInput.disabled = false;
@@ -227,18 +425,233 @@ async function useAudio(data: ArrayBuffer, name: string, token: number): Promise
   const viewport = makeViewport(buffer.duration, specScroll.clientWidth);
   spectrogram.setViewport(viewport);
   spectrogram.setPlayhead(0, false);
-  setStatus(`Drawing spectrogram for ${name}…`);
+  spectrogram.setDefaultDuration(eighthNote());
+  renderScore();
+  const mono = mixToMono(buffer);
+  beginTranscription(mono, buffer.sampleRate, token);
   try {
-    const levels = await renderSpectrogram(mixToMono(buffer), buffer.sampleRate, viewport, (fraction) => {
-      if (token === loadToken) setStatus(`Drawing spectrogram for ${name}… ${Math.round(fraction * 100)}%`);
+    const levels = await renderSpectrogram(mono, buffer.sampleRate, viewport, (fraction) => {
+      if (token === loadToken && transcribeState === 'idle') {
+        setStatus(`Drawing spectrogram for ${name}… ${Math.round(fraction * 100)}%`);
+      }
     });
     if (token !== loadToken) return;
     spectrogram.setLevels(levels);
-    setStatus(`${name} · ${formatTime(buffer.duration)} · ${buffer.sampleRate} Hz`);
+    if (token === loadToken && transcribeState === 'done') setStatus(describeClip());
   } catch (error) {
     if (error instanceof DOMException && error.name === 'AbortError') return;
+    if (token !== loadToken) return;
     setStatus(error instanceof Error ? error.message : 'Could not draw the spectrogram.', true);
   }
+}
+
+function beginTranscription(samples: Float32Array, rate: number, token: number): void {
+  if (transcribeState === 'running') transcriber?.cancel();
+  else transcriber?.clearOutput();
+  transcribeState = 'running';
+  progressEl.hidden = false;
+  progressEl.value = 0;
+  setStatus('Preparing audio for transcription…');
+  void finishTranscription(samples, rate, token);
+}
+
+async function finishTranscription(samples: Float32Array, rate: number, token: number): Promise<void> {
+  try {
+    const engine = await ensureEngine();
+    if (token !== loadToken) return;
+    const output = await engine.transcriber.transcribe(samples, rate, (progress) => {
+      if (token !== loadToken) return;
+      progressEl.value = progress.fraction;
+      setStatus(progressText(audioName, progress));
+    });
+    if (token !== loadToken) return;
+    const decoded = engine.decodeNotes(output, readOptions());
+    if (!bpmTouched) {
+      bpm = estimateBpm(decoded);
+      bpmInput.value = String(bpm);
+    }
+    if (!keyTouched) {
+      keySignature = estimateKey(decoded);
+      if ([...keySelect.options].some((option) => option.value === keySignature)) keySelect.value = keySignature;
+    }
+    spectrogram.setDefaultDuration(eighthNote());
+    transcribeState = 'done';
+    showNotes(decoded, 'reset');
+  } catch (error) {
+    if (token !== loadToken) return;
+    if (error instanceof DOMException && error.name === 'AbortError') return;
+    transcribeState = 'error';
+    setStatus(error instanceof Error ? error.message : 'Transcription failed.', true);
+  } finally {
+    if (token === loadToken) progressEl.hidden = true;
+  }
+}
+
+function ensureEngine(): Promise<Engine> {
+  if (!enginePromise) {
+    enginePromise = Promise.all([import('./transcribe/client'), import('./transcribe/decode')]).then(
+      ([client, decode]) => {
+        transcriber = client.createTranscriber();
+        return { transcriber, decodeNotes: decode.modelOutputToNotes };
+      },
+    );
+  }
+  return enginePromise;
+}
+
+function scheduleDecode(): void {
+  syncKnobLabels();
+  window.clearTimeout(knobTimer);
+  knobTimer = window.setTimeout(() => {
+    void redecode();
+  }, 60);
+}
+
+async function redecode(): Promise<void> {
+  const token = loadToken;
+  const engine = await ensureEngine();
+  if (token !== loadToken || transcribeState === 'running') return;
+  const output: ModelMatrices | null = engine.transcriber.output();
+  if (!output) return;
+  const next = engine.decodeNotes(output, readOptions());
+  if (token !== loadToken) return;
+  showNotes(next, 'commit');
+}
+
+function readOptions(): DecodeOptions {
+  return {
+    onsetThreshold: Number(onsetInput.value) || DEFAULT_DECODE.onsetThreshold,
+    frameThreshold: Number(frameInput.value) || DEFAULT_DECODE.frameThreshold,
+    minNoteLengthMs: Number(minLengthInput.value) || DEFAULT_DECODE.minNoteLengthMs,
+  };
+}
+
+function showNotes(next: NoteEvent[], mode: 'reset' | 'commit'): void {
+  if (mode === 'commit' && sameMusic(history.current, next)) notes = history.current;
+  else {
+    notes = next;
+    if (mode === 'reset') history.reset(next);
+    else history.commit(next);
+  }
+  if (selectedId && !notes.some((note) => note.id === selectedId)) selectedId = null;
+  syncNoteDataset();
+  spectrogram.setNotes(toBoxes(notes), selectedId);
+  renderScore();
+  updateButtons();
+  if (transcribeState !== 'running') setStatus(describeClip());
+}
+
+function renderScore(): void {
+  const score: Score = {
+    notes: prepareForStaff(notes),
+    bpm,
+    timeSignature: meter,
+    keySignature,
+  };
+  staff.setScore(score);
+  staff.setActiveTime(player.currentTime);
+}
+
+function applyEdit(source: NoteEvent[], edit: NoteEdit): { notes: NoteEvent[]; selectedId: string | null } {
+  const limit = player.duration;
+  if (edit.type === 'move' && edit.id) {
+    return { notes: moveNote(source, edit.id, edit.start, edit.pitch, limit), selectedId: edit.id };
+  }
+  if (edit.type === 'resize-start' && edit.id) {
+    return { notes: resizeNoteStart(source, edit.id, edit.start), selectedId: edit.id };
+  }
+  if (edit.type === 'resize-end' && edit.id) {
+    return { notes: resizeNoteEnd(source, edit.id, edit.start + edit.duration, limit), selectedId: edit.id };
+  }
+  if (edit.type === 'add') {
+    const added = addNote(source, { start: edit.start, duration: Math.max(0.05, edit.duration), pitch: edit.pitch }, limit);
+    return { notes: added.notes, selectedId: added.id };
+  }
+  return { notes: source, selectedId };
+}
+
+function undo(): void {
+  if (dragging || !history.canUndo) return;
+  notes = history.undo();
+  if (selectedId && !notes.some((note) => note.id === selectedId)) selectedId = null;
+  syncNoteDataset();
+  spectrogram.setNotes(toBoxes(notes), selectedId);
+  renderScore();
+  updateButtons();
+  setStatus(describeClip());
+}
+
+function redo(): void {
+  if (dragging || !history.canRedo) return;
+  notes = history.redo();
+  if (selectedId && !notes.some((note) => note.id === selectedId)) selectedId = null;
+  syncNoteDataset();
+  spectrogram.setNotes(toBoxes(notes), selectedId);
+  renderScore();
+  updateButtons();
+  setStatus(describeClip());
+}
+
+function deleteSelected(): void {
+  if (dragging || !selectedId) return;
+  const next = deleteNote(notes, selectedId);
+  selectedId = null;
+  showNotes(next, 'commit');
+}
+
+function syncNoteDataset(): void {
+  staffRoot.dataset.notes = notes
+    .map((note) => `${note.pitches.join('.')}:${note.start.toFixed(2)}:${note.duration.toFixed(2)}`)
+    .join(',');
+}
+
+function toBoxes(list: NoteEvent[]): SpectrogramNote[] {
+  return list.flatMap((note) =>
+    note.pitches.map((pitch, index) => ({
+      id: note.pitches.length === 1 ? note.id : `${note.id}:${index}`,
+      pitch,
+      start: note.start,
+      duration: note.duration,
+      confidence: note.confidence,
+    })),
+  );
+}
+
+function describeClip(): string {
+  const chords = prepareForStaff(notes).filter((note) => note.pitches.length > 1).length;
+  const key = KEY_LABELS[keySignature] ?? keySignature;
+  const noteLabel = notes.length === 1 ? '1 note' : `${notes.length} notes`;
+  const chordLabel = chords === 1 ? '1 chord' : `${chords} chords`;
+  return `${audioName} · ${formatTime(player.duration)} · ${sampleRate} Hz · ${noteLabel} · ${chordLabel} · ${key} · ${bpm} BPM`;
+}
+
+function progressText(name: string, progress: TranscribeProgress): string {
+  const percent = Math.round(progress.fraction * 100);
+  if (progress.stage === 'model') return `Loading the transcription model… ${percent}%`;
+  if (progress.stage === 'infer') return `Transcribing ${name}… ${percent}%`;
+  return 'Preparing audio for transcription…';
+}
+
+function eighthNote(): number {
+  return Math.min(0.5, Math.max(0.08, 30 / bpm));
+}
+
+function syncKnobLabels(): void {
+  onsetValue.textContent = Number(onsetInput.value).toFixed(2);
+  frameValue.textContent = Number(frameInput.value).toFixed(2);
+  minLengthValue.textContent = `${Math.round(Number(minLengthInput.value))} ms`;
+}
+
+function updateButtons(): void {
+  undoButton.disabled = !history.canUndo;
+  redoButton.disabled = !history.canRedo;
+  deleteButton.disabled = !selectedId;
+}
+
+function meterFrom(value: string): TimeSignature {
+  const [beats, beatValue] = value.split('/').map(Number);
+  if (!beats || !beatValue) return { beats: 4, beatValue: 4 };
+  return { beats, beatValue };
 }
 
 async function togglePlayback(): Promise<void> {
