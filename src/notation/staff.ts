@@ -17,6 +17,7 @@ import type { Score, TimeSignature } from './types';
 
 export interface StaffView {
   setScore(score: Score): void;
+  showMessage(text: string, kind?: 'wait' | 'error'): void;
   setActiveTime(time: number): void;
   resize(): void;
 }
@@ -25,150 +26,249 @@ interface DrawnNote {
   slot: MeasureSlot;
   note: StaveNote;
   voice: number;
+  rowTop: number;
+  element?: SVGElement;
 }
 
 /** Upper voice stems up. The lower voice, used for a drone, stems down. */
 const STEM_UP = 1;
 const STEM_DOWN = -1;
+const ACTIVE_COLOR = '#9a3412';
 
 /**
  * Draws `Score` with current VexFlow. One voice is a melody. A second voice
- * holds notes that overlap it.
+ * holds notes that overlap it. Playback recolors the active note and scrolls
+ * its system into view without rebuilding the SVG.
  */
 export function createStaff(container: HTMLElement): StaffView {
   let score: Score | null = null;
   let activeTime = -1;
   let activeKey = '';
   let lastWidth = 0;
+  let drawGeneration = 0;
+  let drawDone = false;
+  let drawn: DrawnNote[] = [];
 
   const api: StaffView = {
     setScore(next) {
       score = next;
-      activeKey = '';
       draw();
+    },
+    showMessage(text, kind = 'wait') {
+      drawGeneration += 1;
+      drawDone = false;
+      drawn = [];
+      score = null;
+      activeKey = '';
+      container.replaceChildren();
+      const paragraph = document.createElement('p');
+      paragraph.className = kind === 'error' ? 'staff-error' : 'staff-wait';
+      paragraph.textContent = text;
+      container.append(paragraph);
+      container.dataset.state = kind === 'error' ? 'error' : 'empty';
+      container.dataset.ready = '1';
     },
     setActiveTime(time) {
       activeTime = time;
-      const key = activeSlotKey(score, time);
+      if (!drawDone || !score) return;
+      const key = activeKeyFromDrawn(time);
       if (key === activeKey) return;
       activeKey = key;
-      draw();
+      applyHighlight();
+      scrollToActive();
     },
     resize() {
       const width = container.clientWidth;
-      if (Math.abs(width - lastWidth) < 8) return;
+      if (!score || Math.abs(width - lastWidth) < 8) return;
       draw();
     },
   };
 
   function draw(): void {
     if (!score) return;
+    const generation = ++drawGeneration;
+    const current = score;
+    drawDone = false;
+    drawn = [];
+    activeKey = '';
     lastWidth = container.clientWidth;
+    container.dataset.ready = '0';
+    container.dataset.state = 'drawing';
     container.replaceChildren();
+    const started = performance.now();
+    let measures;
     try {
-      renderScore(container, score, activeTime);
+      measures = buildVoices(current);
     } catch (error) {
       const message = error instanceof Error ? error.message : 'Could not draw the staff.';
-      const paragraph = document.createElement('p');
-      paragraph.className = 'staff-error';
-      paragraph.textContent = message;
-      container.replaceChildren(paragraph);
+      api.showMessage(message, 'error');
+      return;
     }
-  }
 
-  return api;
-}
+    const available = Math.max(320, container.clientWidth || 720);
+    const perRow = available >= 980 ? 2 : 1;
+    const gap = 18;
+    const staveWidth = Math.floor((available - gap * (perRow - 1)) / perRow);
+    const twoVoices = measures.some((voices) => voices.length > 1);
+    const rowHeight = twoVoices ? 230 : 188;
+    const rows = Math.ceil(measures.length / perRow);
+    const height = rows * rowHeight + 8;
+    const renderer = new Renderer(container as HTMLDivElement, Renderer.Backends.SVG);
+    renderer.resize(available, height);
+    const context = renderer.getContext();
+    const chunk = rows > 6 ? 2 : measures.length;
+    const layout = { context, current, perRow, gap, staveWidth, rowHeight, measureCount: measures.length };
 
-function activeSlotKey(score: Score | null, time: number): string {
-  if (!score || time < 0) return '';
-  const measures = buildVoices(score);
-  const active: string[] = [];
-  for (let measure = 0; measure < measures.length; measure++) {
-    const voices = measures[measure];
-    for (let voice = 0; voice < voices.length; voice++) {
-      const slots = voices[voice];
-      for (let index = 0; index < slots.length; index++) {
-        const slot = slots[index];
-        if (slot.kind === 'note' && time >= slot.startSec && time < slot.endSec) active.push(`${measure}:${voice}:${index}`);
+    const finish = () => {
+      if (generation !== drawGeneration) return;
+      drawTies(context);
+      const domNotes = [...container.querySelectorAll<SVGElement>('.vf-stavenote')];
+      drawn.forEach((item, index) => {
+        item.element = domNotes[index] ?? item.note.getSVGElement();
+      });
+      drawDone = true;
+      container.dataset.state = 'ready';
+      container.dataset.ready = '1';
+      container.dataset.drawMs = String(Math.round(performance.now() - started));
+      activeKey = activeKeyFromDrawn(activeTime);
+      applyHighlight();
+      scrollToActive();
+    };
+
+    const drawFrom = (measureIndex: number) => {
+      if (generation !== drawGeneration) return;
+      const end = Math.min(measures.length, measureIndex + chunk);
+      try {
+        for (let index = measureIndex; index < end; index++) {
+          drawMeasure(measures[index] ?? [], index, layout);
+        }
+      } catch (error) {
+        const message = error instanceof Error ? error.message : 'Could not draw the staff.';
+        api.showMessage(message, 'error');
+        return;
       }
-    }
+      if (end < measures.length) {
+        requestAnimationFrame(() => drawFrom(end));
+        return;
+      }
+      finish();
+    };
+    drawFrom(0);
   }
-  return active.join('|');
-}
 
-function renderScore(container: HTMLElement, score: Score, activeTime: number): void {
-  const measures = buildVoices(score);
-  const available = Math.max(320, container.clientWidth || 720);
-  const perRow = available >= 980 ? 2 : 1;
-  const gap = 18;
-  const staveWidth = Math.floor((available - gap * (perRow - 1)) / perRow);
-  const twoVoices = measures.some((voices) => voices.length > 1);
-  const rowHeight = twoVoices ? 230 : 188;
-  const rows = Math.ceil(measures.length / perRow);
-  const height = rows * rowHeight + 8;
-
-  const renderer = new Renderer(container as HTMLDivElement, Renderer.Backends.SVG);
-  renderer.resize(available, height);
-  const context = renderer.getContext();
-  const drawn: DrawnNote[] = [];
-
-  measures.forEach((voiceSlots, measureIndex) => {
-    const row = Math.floor(measureIndex / perRow);
-    const column = measureIndex % perRow;
-    const x = column * (staveWidth + gap);
-    const y = 24 + row * rowHeight;
-    const stave = new Stave(x, y, staveWidth);
+  function drawMeasure(
+    voiceSlots: MeasureSlot[][],
+    measureIndex: number,
+    layout: {
+      context: ReturnType<Renderer['getContext']>;
+      current: Score;
+      perRow: number;
+      gap: number;
+      staveWidth: number;
+      rowHeight: number;
+      measureCount: number;
+    },
+  ): void {
+    const row = Math.floor(measureIndex / layout.perRow);
+    const column = measureIndex % layout.perRow;
+    const x = column * (layout.staveWidth + layout.gap);
+    const y = 24 + row * layout.rowHeight;
+    const stave = new Stave(x, y, layout.staveWidth);
     if (column === 0) {
-      stave.addClef('treble').addKeySignature(score.keySignature);
+      stave.addClef('treble').addKeySignature(layout.current.keySignature);
     } else {
       stave.setBegBarType(BarlineType.NONE);
     }
     if (measureIndex === 0) {
-      stave.addTimeSignature(`${score.timeSignature.beats}/${score.timeSignature.beatValue}`);
+      stave.addTimeSignature(`${layout.current.timeSignature.beats}/${layout.current.timeSignature.beatValue}`);
     }
-    if (measureIndex === measures.length - 1) stave.setEndBarType(BarlineType.END);
-    stave.setContext(context).draw();
+    if (measureIndex === layout.measureCount - 1) stave.setEndBarType(BarlineType.END);
+    stave.setContext(layout.context).draw();
 
     const voices = voiceSlots.map((slots, voiceIndex) => {
       const tickables = slots.map((slot) => {
-        const note = makeNote(slot, score.keySignature, voiceSlots.length > 1 ? voiceIndex : -1);
-        if (slot.kind === 'note' && activeTime >= slot.startSec && activeTime < slot.endSec) {
-          note.setStyle({ fillStyle: '#9a3412', strokeStyle: '#9a3412' });
-        }
-        drawn.push({ slot, note, voice: voiceIndex });
+        const note = makeNote(slot, layout.current.keySignature, voiceSlots.length > 1 ? voiceIndex : -1);
+        drawn.push({ slot, note, voice: voiceIndex, rowTop: y });
         return note;
       });
       const voice = new Voice({
-        numBeats: score.timeSignature.beats,
-        beatValue: score.timeSignature.beatValue,
+        numBeats: layout.current.timeSignature.beats,
+        beatValue: layout.current.timeSignature.beatValue,
       });
       voice.addTickables(tickables);
       return { voice, tickables };
     });
 
     const voiceList = voices.map((item) => item.voice);
-    Accidental.applyAccidentals(voiceList, score.keySignature);
+    Accidental.applyAccidentals(voiceList, layout.current.keySignature);
     const beams = voices.flatMap((item) =>
       Beam.generateBeams(item.tickables, {
-        groups: beamGroups(score.timeSignature),
+        groups: beamGroups(layout.current.timeSignature),
         maintainStemDirections: voiceSlots.length > 1,
       }),
     );
     const noteWidth = Math.max(48, stave.getNoteEndX() - stave.getNoteStartX() - 10);
     new Formatter().joinVoices(voiceList).format(voiceList, noteWidth);
-    for (const voice of voiceList) voice.draw(context, stave);
-    for (const beam of beams) beam.setContext(context).draw();
-  });
-
-  for (let i = 0; i < drawn.length; i++) {
-    const current = drawn[i];
-    if (!current.slot.tieToNext) continue;
-    const next = drawn.slice(i + 1).find((item) => item.voice === current.voice && item.slot.kind === 'note');
-    if (!next) continue;
-    const sameSystem = Math.abs((current.note.getStave()?.getY() ?? 0) - (next.note.getStave()?.getY() ?? 0)) < 24;
-    if (!sameSystem) continue;
-    new StaveTie({ firstNote: current.note, lastNote: next.note }).setContext(context).draw();
+    for (const voice of voiceList) voice.draw(layout.context, stave);
+    for (const beam of beams) beam.setContext(layout.context).draw();
   }
+
+  function drawTies(context: ReturnType<Renderer['getContext']>): void {
+    for (let i = 0; i < drawn.length; i++) {
+      const current = drawn[i];
+      if (!current?.slot.tieToNext) continue;
+      const next = drawn.slice(i + 1).find((item) => item.voice === current.voice && item.slot.kind === 'note');
+      if (!next) continue;
+      const sameSystem = Math.abs(current.rowTop - next.rowTop) < 24;
+      if (!sameSystem) continue;
+      new StaveTie({ firstNote: current.note, lastNote: next.note }).setContext(context).draw();
+    }
+  }
+
+  function applyHighlight(): void {
+    for (const item of drawn) {
+      const element = item.element;
+      if (!element || item.slot.kind !== 'note') continue;
+      const on = activeTime >= item.slot.startSec && activeTime < item.slot.endSec;
+      paintElement(element, on);
+    }
+  }
+
+  function paintElement(element: SVGElement, on: boolean): void {
+    const shapes = element.querySelectorAll<SVGElement>('.vf-notehead, .vf-stem, .vf-flag, path, rect');
+    const targets: SVGElement[] = [element, ...shapes];
+    for (const node of targets) {
+      node.style.setProperty('fill', on ? ACTIVE_COLOR : '');
+      node.style.setProperty('stroke', on ? ACTIVE_COLOR : '');
+      if (on) node.dataset.hot = '1';
+      else delete node.dataset.hot;
+    }
+  }
+
+  function scrollToActive(): void {
+    let top = -1;
+    for (const item of drawn) {
+      if (activeTime >= item.slot.startSec && activeTime < item.slot.endSec) top = item.rowTop;
+    }
+    if (top < 0) return;
+    const viewTop = container.scrollTop;
+    const viewBottom = viewTop + container.clientHeight;
+    if (top < viewTop + 4 || top + 120 > viewBottom) {
+      container.scrollTop = Math.max(0, top - 16);
+    }
+  }
+
+  function activeKeyFromDrawn(time: number): string {
+    const active: string[] = [];
+    for (const item of drawn) {
+      if (item.slot.kind === 'note' && time >= item.slot.startSec && time < item.slot.endSec) {
+        active.push(`${item.rowTop}:${item.voice}:${item.slot.startSec}`);
+      }
+    }
+    return active.join('|');
+  }
+
+  return api;
 }
 
 function makeNote(slot: MeasureSlot, keySignature: string, voiceIndex: number): StaveNote {

@@ -50,7 +50,10 @@
           </label>
         </details>
         <p id="status" role="status"></p>
-        <progress id="progress" max="1" value="0" hidden></progress>
+        <div id="busy" hidden>
+          <p id="busy-label">Loading the transcription model…</p>
+          <progress id="progress" max="1" value="0" aria-label="Transcription progress"></progress>
+        </div>
       </section>
 
       <section class="panel transport" aria-label="Playback">
@@ -58,6 +61,17 @@
         <input id="seek" type="range" min="0" max="1000" value="0" step="1" disabled aria-label="Seek" />
         <span id="clock">0:00.0 / 0:00.0</span>
         <span id="readout">Drag a box to correct it. Click empty space to add a note. The time ruler seeks.</span>
+        <details class="shortcuts">
+          <summary>Keyboard shortcuts</summary>
+          <ul>
+            <li><kbd>Space</kbd> Play or pause</li>
+            <li><kbd>←</kbd> <kbd>→</kbd> Nudge the selected note in time, or seek when nothing is selected</li>
+            <li><kbd>↑</kbd> <kbd>↓</kbd> Move the selected note by a semitone</li>
+            <li><kbd>Shift</kbd> + <kbd>←</kbd> <kbd>→</kbd> Shorten or lengthen the selected note</li>
+            <li><kbd>Delete</kbd> Remove the selected note</li>
+            <li><kbd>Ctrl</kbd> or <kbd>⌘</kbd> + <kbd>Z</kbd> Undo. <kbd>Ctrl</kbd> or <kbd>⌘</kbd> + <kbd>Shift</kbd> + <kbd>Z</kbd>, or <kbd>Ctrl</kbd> + <kbd>Y</kbd>, redo</li>
+          </ul>
+        </details>
       </section>
 
       <section class="panel" aria-label="Spectrogram">

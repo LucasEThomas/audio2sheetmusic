@@ -57,6 +57,8 @@ const helperDetails = mustGet<HTMLDetailsElement>('helper-details');
 const helperInput = mustGet<HTMLInputElement>('helper');
 const statusEl = mustGet<HTMLParagraphElement>('status');
 const progressEl = mustGet<HTMLProgressElement>('progress');
+const busyEl = mustGet<HTMLDivElement>('busy');
+const busyLabel = mustGet<HTMLParagraphElement>('busy-label');
 const playButton = mustGet<HTMLButtonElement>('play');
 const seekInput = mustGet<HTMLInputElement>('seek');
 const clock = mustGet<HTMLSpanElement>('clock');
@@ -365,7 +367,32 @@ async function boot(): Promise<void> {
   await document.fonts.ready;
   syncKnobLabels();
   spectrogram.setDefaultDuration(eighthNote());
+  if (new URLSearchParams(location.search).get('eval') === '1') {
+    await runPageEvaluation();
+    return;
+  }
   await loadSample();
+}
+
+async function runPageEvaluation(): Promise<void> {
+  setBusy('Loading the transcription model…', 0);
+  setStatus('Running the transcription evaluation…');
+  try {
+    const { runEvaluation } = await import('./eval/browser');
+    const report = await runEvaluation((message) => {
+      setStatus(message);
+      const match = message.match(/(\d+)%/);
+      setBusy(message, match ? Number(match[1]) / 100 : 0);
+    });
+    document.documentElement.dataset.eval = JSON.stringify(report);
+    setBusy(null);
+    setStatus('Evaluation finished.');
+  } catch (error) {
+    const message = error instanceof Error ? error.message : 'Evaluation failed.';
+    document.documentElement.dataset.evalError = message;
+    setBusy(null);
+    fail(message);
+  }
 }
 
 async function loadSample(): Promise<void> {
@@ -379,7 +406,7 @@ async function loadSample(): Promise<void> {
     await useAudio(data, 'short_fiddle_part.mp3', token);
   } catch (error) {
     if (token !== loadToken) return;
-    setStatus(error instanceof Error ? error.message : 'Could not load the sample.', true);
+    fail(error instanceof Error ? error.message : 'Could not load the sample.');
   }
 }
 
@@ -401,7 +428,7 @@ async function loadFile(file: File): Promise<void> {
     await useAudio(data, file.name, token);
   } catch (error) {
     if (token !== loadToken) return;
-    setStatus(error instanceof Error ? error.message : 'Could not read that file.', true);
+    fail(error instanceof Error ? error.message : 'Could not read that file.');
   }
 }
 
@@ -417,23 +444,25 @@ async function loadUrl(input: string): Promise<void> {
   } catch (error) {
     if (token !== loadToken) return;
     helperDetails.open = true;
-    setStatus(error instanceof Error ? error.message : 'Could not import that URL.', true);
+    fail(error instanceof Error ? error.message : 'Could not import that URL.');
   }
 }
 
 async function useAudio(data: ArrayBuffer, name: string, token: number): Promise<void> {
   if (looksLikeHtml(data)) {
-    setStatus('That file looks like a web page, not audio.', true);
+    fail('That file looks like a web page, not audio.');
     return;
   }
   setStatus(`Decoding ${name}…`);
+  performance.mark('a2s-decode-start');
   let buffer: AudioBuffer;
   try {
     buffer = await decodeAudio(player.context, data);
   } catch {
-    setStatus('The browser could not decode that audio. Try MP3, WAV, OGG, FLAC, or M4A.', true);
+    fail('The browser could not decode that audio. Try MP3, WAV, OGG, FLAC, or M4A.');
     return;
   }
+  performance.mark('a2s-decode-end');
   if (token !== loadToken) return;
   await useBuffer(buffer, name, token);
 }
@@ -457,8 +486,8 @@ async function useBuffer(buffer: AudioBuffer, name: string, token: number): Prom
   spectrogram.setViewport(viewport);
   spectrogram.setPlayhead(0, false);
   spectrogram.setDefaultDuration(eighthNote());
-  renderScore();
   const mono = mixToMono(buffer);
+  performance.mark('a2s-mix-end');
   beginTranscription(mono, buffer.sampleRate, token);
   try {
     const levels = await renderSpectrogram(mono, buffer.sampleRate, viewport, (fraction) => {
@@ -468,6 +497,7 @@ async function useBuffer(buffer: AudioBuffer, name: string, token: number): Prom
     });
     if (token !== loadToken) return;
     spectrogram.setLevels(levels);
+    performance.mark('a2s-spectrogram-end');
     if (token === loadToken && transcribeState === 'done') setStatus(describeClip());
   } catch (error) {
     if (error instanceof DOMException && error.name === 'AbortError') return;
@@ -480,9 +510,9 @@ function beginTranscription(samples: Float32Array, rate: number, token: number):
   if (transcribeState === 'running') transcriber?.cancel();
   else transcriber?.clearOutput();
   transcribeState = 'running';
-  progressEl.hidden = false;
-  progressEl.value = 0;
-  setStatus('Preparing audio for transcription…');
+  setBusy('Loading the transcription model…', 0);
+  setStatus('Loading the transcription model…');
+  renderScore();
   void finishTranscription(samples, rate, token);
 }
 
@@ -490,12 +520,15 @@ async function finishTranscription(samples: Float32Array, rate: number, token: n
   try {
     const engine = await ensureEngine();
     if (token !== loadToken) return;
+    performance.mark('a2s-transcribe-start');
     const output = await engine.transcriber.transcribe(samples, rate, (progress) => {
       if (token !== loadToken) return;
-      progressEl.value = progress.fraction;
-      setStatus(progressText(audioName, progress));
+      const label = progressText(audioName, progress);
+      setStatus(label);
+      setBusy(label, progress.fraction);
     });
     if (token !== loadToken) return;
+    performance.mark('a2s-transcribe-end');
     const decoded = cleanupNotes(engine.decodeNotes(output, readOptions()), readCleanup());
     if (!bpmTouched) {
       bpm = estimateBpm(decoded);
@@ -514,9 +547,10 @@ async function finishTranscription(samples: Float32Array, rate: number, token: n
     if (token !== loadToken) return;
     if (error instanceof DOMException && error.name === 'AbortError') return;
     transcribeState = 'error';
-    setStatus(error instanceof Error ? error.message : 'Transcription failed.', true);
+    fail(error instanceof Error ? error.message : 'Transcription failed.');
+    renderScore();
   } finally {
-    if (token === loadToken) progressEl.hidden = true;
+    if (token === loadToken) setBusy(null);
   }
 }
 
@@ -590,6 +624,18 @@ function showNotes(next: NoteEvent[], mode: 'reset' | 'commit'): void {
 }
 
 function renderScore(): void {
+  if (notes.length === 0) {
+    const text =
+      transcribeState === 'running'
+        ? 'Transcribing… the staff fills in when the notes are ready.'
+        : transcribeState === 'error'
+          ? statusEl.textContent || 'Transcription failed. The message above has the details.'
+          : transcribeState === 'done'
+            ? 'No notes at these settings. Lower the onset or frame threshold, or click the spectrogram to add a note.'
+            : 'Notes show up here after the clip is transcribed.';
+    staff.showMessage(text, transcribeState === 'error' ? 'error' : 'wait');
+    return;
+  }
   staff.setScore(currentScore());
   staff.setActiveTime(player.currentTime);
 }
@@ -685,9 +731,23 @@ function describeClip(): string {
 
 function progressText(name: string, progress: TranscribeProgress): string {
   const percent = Math.round(progress.fraction * 100);
-  if (progress.stage === 'model') return `Loading the transcription model… ${percent}%`;
+  if (progress.stage === 'model') {
+    return `Loading the transcription model… ${percent}%. The weights stay in this browser.`;
+  }
   if (progress.stage === 'infer') return `Transcribing ${name}… ${percent}%`;
-  return 'Preparing audio for transcription…';
+  return 'Preparing transcription…';
+}
+
+function setBusy(label: string | null, fraction?: number): void {
+  if (label == null) {
+    busyEl.hidden = true;
+    document.body.removeAttribute('aria-busy');
+    return;
+  }
+  busyEl.hidden = false;
+  busyLabel.textContent = label;
+  if (fraction != null && Number.isFinite(fraction)) progressEl.value = Math.min(1, Math.max(0, fraction));
+  document.body.setAttribute('aria-busy', 'true');
 }
 
 function eighthNote(): number {
@@ -808,9 +868,15 @@ function paint(time: number, follow: boolean): void {
   playButton.setAttribute('aria-pressed', player.isPlaying ? 'true' : 'false');
 }
 
+function fail(message: string): void {
+  setStatus(message, true);
+  staff.showMessage(message, 'error');
+}
+
 function setStatus(message: string, isError = false): void {
   statusEl.textContent = message;
   statusEl.classList.toggle('error', isError);
+  if (isError && transcribeState !== 'done') staff.showMessage(message, 'error');
 }
 
 function readHelper(): string {

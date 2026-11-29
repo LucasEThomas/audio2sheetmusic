@@ -17,17 +17,19 @@ npm run dev
 
 Open the dev server. The sample clip loads, the spectrogram draws, and transcription starts on its own. The first run fetches the model (about 700 KB of weights) and the WASM engine (about 370 KB) from this site. After that they stay in the browser cache. TensorFlow.js itself is a separate script that loads only when transcription starts, not with the first paint.
 
-Space toggles playback. Arrow keys nudge the selected note, or seek when nothing is selected. Shift plus left or right changes the selected note's length. Ctrl+Z undoes an edit.
+Space toggles playback. Arrow keys nudge the selected note, or seek when nothing is selected. Shift plus left or right changes the selected note's length. Ctrl or Command+Z undoes an edit. The same list is under Keyboard shortcuts on the page.
+
+`npm run eval` scores the transcriber. Build and start the preview first (`npm run build && npm run preview`), then in another terminal run `npm run eval`. It drives headless Chrome against the preview, transcribes the fiddle clip and three synthesized takes, and prints onset-and-pitch precision and recall. `npm run eval -- --long` also times `legacy/whole_song.mp3`, which is still not part of the site.
 
 ## What works
 
 - The bundled `short_fiddle_part.mp3` sample (about 9 seconds), plus a Double-stop button that synthesizes A4 and E5 together.
 - Choosing a local audio file, or dropping one on the page. The browser decodes it with `decodeAudioData` (MP3, WAV, OGG, FLAC, M4A, and the other formats that browser supports).
 - Importing a direct audio URL with `fetch`. If the host does not send CORS headers, the page says so instead of failing silently.
-- Play, pause, and seek. The time ruler under the spectrogram seeks. The playhead moves with playback, and the note under it is highlighted on the spectrogram and on the staff.
+- Play, pause, and seek. The time ruler under the spectrogram seeks. The playhead moves with playback, and the note under it is highlighted on the spectrogram and on the staff. On a long score the staff scrolls to the system that contains the playhead.
 - An offline STFT of the whole decoded buffer. The vertical axis is semitones from F3 to C8. Amber lines mark the open strings G, D, A, and E. Time runs left to right. Long files scroll.
 - Transcription with Basic Pitch. Each detected pitch is a note with a MIDI number, a start, a duration, and the model's amplitude as confidence and velocity. Onset threshold, frame threshold, and minimum length re-read the saved model output, so moving a slider does not run the network again. If you have edited the notes, those controls wait for Apply settings instead of wiping the edits.
-- Cleanup on that same saved output: drop a weak note that overlaps a stronger one an octave, an octave-and-a-fifth, or a semitone away; merge notes of the same pitch that are split by a few dozen milliseconds; optionally keep only G3 and up.
+- Cleanup on that same saved output. Weak upper partials (octave, twelfth, two octaves, and a few higher harmonics) and semitone neighbors are dropped. So are lower partials, short sympathetic rings, and reverb tails. A second voice is kept when the notes are a real double-stop (they start together, at a consonant interval, with similar length and strength) or a genuine drone (long, and not just a harmonic of the moving line). Notes of the same pitch that are split by a few dozen milliseconds are merged. G3 and up is optional.
 - A tempo estimate from the gaps between note starts, and a key estimate from the pitch classes. Both are written into the staff controls and can be overridden. Meter is 4/4, 3/4, 2/4, or 6/8.
 - Editing on the spectrogram. Drag a box horizontally to move it in time and vertically to change pitch; it snaps to a semitone. Drag either edge to resize. Click empty space to add a note (drag to set its length). Delete removes the selection. Undo and redo keep the last 100 edits. The staff redraws when the edit is committed.
 - A staff drawn with VexFlow 5 in one or two voices. Notes struck together, with similar lengths, are a chord. A note that keeps sounding under the tune is a second voice, tied across beats and barlines, with rests filling the gaps. Meter is 4/4, 3/4, 2/4, or 6/8. Several systems wrap on a wide page, and the staff panel scrolls.
@@ -36,20 +38,31 @@ Space toggles playback. Arrow keys nudge the selected note, or seek when nothing
 
 ## Transcription quality
 
-Checked in headless Chrome against the production build, with the model and WASM loaded from the preview server and no requests to any other host.
+Checked in headless Chrome against the production build, with the model and WASM loaded from the preview server.
 
-On `short_fiddle_part.mp3` the defaults (onset 0.5, frame 0.3, minimum length 128 ms, ghost suppression on, G3 and up) produce 35 notes, one chord, and a second voice, in E minor at 120 BPM. Pitches run from A3 to G5 and the boxes sit on the bright ridges. The second voice is the lower partials that overlap the tune, including a held E4 under the middle of the clip, so the staff is busier than a single fiddle line. It is a draft you can correct. E minor and D major are both plausible; the key control overrides the guess. The MusicXML download for this take is in E minor (one sharp, minor) at 120, with both voices, and the MIDI file's key-signature byte matches that.
+The defaults are unchanged: onset 0.5, frame 0.3, minimum length 128 ms, ghost suppression on, G3 and up. They were not retuned to chase one clip. The synthesized takes below are exact at those defaults, so there was nothing to gain by moving a threshold.
 
-The synthesized A4+E5 double-stop is detected as a chord at the opening. Ghost suppression removes the weak octave above it. Semitone smears that are clearly weaker and start during the real notes are dropped too. What remains is still more than two pitches: the model wobbles across neighboring notes as the synthetic harmonics ring (10 notes, 2 chords, 2 voices at an estimated 137 BPM). Delete the extras on the spectrogram.
+On `short_fiddle_part.mp3` the result is 29 notes, no chords, and one voice, in B minor at 120 BPM. The held E4 and the other lower partials that used to make a second voice are gone. The staff is a single line. Against a reference transcribed from the strongest spectral peak in the fiddle range (23 notes, one hand edit where vibrato had split an F#5), onset-and-pitch recall is 0.87 and precision is 0.69 at a 200 ms onset tolerance (20 of 23 reference notes, 29 hypotheses). At 100 ms those fall to 0.35 and 0.28, because this take is legato and the reference onsets sit earlier than the model's. It is still a draft: a few extra pitches remain in the line. B minor is the estimate after the lower notes were removed; E minor was the earlier guess. The key control overrides either one.
+
+The evaluation also synthesizes three bowed takes (a rolled-off sawtooth, not a stack of sines) and scores them at a 100 ms onset tolerance:
+
+| Clip | Voices | Precision | Recall | F1 |
+| --- | --- | --- | --- | --- |
+| Melody | 1 | 1.00 | 1.00 | 1.00 |
+| Melody over a D4 drone | 2 | 1.00 | 1.00 | 1.00 |
+| Three double-stops | 1 (3 chords) | 1.00 | 1.00 | 1.00 |
+
+The Double-stop button still uses the older A4+E5 tone. It comes back as 9 notes and 1 chord, in one voice, at an estimated 137 BPM. The opening double-stop is kept. Neighboring wobble from that tone is still there to delete on the spectrogram.
+
+`legacy/whole_song.mp3` is 5:59 and is not shipped. In the same headless run the page's timers were: decode 0.6 s, mono mix 0.1 s, spectrogram about 1.3 s, transcription 32 s including the first model load, staff draw 1.3 s. The run reported 747 notes, 35 chords, and 2 voices, in G major at 120 BPM. Seeking to the middle moved the staff by about 20,500 pixels. The JS heap was about 500 MB and the tab finished. The spectrogram is still capped at 4096 pixels wide, so a long file scrolls instead of allocating a giant bitmap.
 
 Changing the onset, frame, or minimum-length controls replaces the current note list from the saved model output. Undo once to get an edited list back.
 
 ## What does not work yet
 
 - More than two simultaneous lines. A third overlapping note is placed in the lower voice and can shorten whatever was already there.
-- Ghost suppression only removes a note that is clearly weaker than the one it sits on. A real octave double-stop, with similar strength, stays.
+- A real second melody that is not a double-stop or a drone is dropped. The cleanup is aimed at a fiddle take, not a duo.
 - Clean engraving. There is no beaming choice beyond what VexFlow does, no pickup-bar detection, and no swing. Ties stop at a system break.
-- MusicXML, MIDI, or PDF export.
 - YouTube, unless you run the optional helper below. A static page cannot download YouTube audio by itself.
 
 `legacy/whole_song.mp3` is the old longer recording. It is not copied into the site. The Pages workflow fails the build if that file shows up in `dist/`.

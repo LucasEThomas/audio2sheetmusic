@@ -47,6 +47,11 @@ async function resampleOffline(samples: Float32Array, fromRate: number, toRate: 
  */
 export async function resampleToModelRate(samples: Float32Array, fromRate: number): Promise<Float32Array> {
   if (samples.length === 0 || fromRate === MODEL_SAMPLE_RATE) return samples;
+  const duration = samples.length / fromRate;
+  // OfflineAudioContext renders the whole buffer before it resolves. On a
+  // multi-minute file that stalls the page, so long takes use a direct
+  // downsample instead. A 9 second clip still goes through the audio context.
+  if (duration > 20) return downsample(samples, fromRate, MODEL_SAMPLE_RATE);
   if (typeof OfflineAudioContext !== 'undefined') {
     try {
       return await resampleOffline(samples, fromRate, MODEL_SAMPLE_RATE);
@@ -55,4 +60,13 @@ export async function resampleToModelRate(samples: Float32Array, fromRate: numbe
     }
   }
   return resampleLinear(samples, fromRate, MODEL_SAMPLE_RATE);
+}
+
+function downsample(input: Float32Array, fromRate: number, toRate: number): Float32Array {
+  if (fromRate === toRate * 2) {
+    const out = new Float32Array(Math.floor(input.length / 2));
+    for (let i = 0, j = 0; j < out.length; i += 2, j++) out[j] = (input[i] + (input[i + 1] ?? 0)) * 0.5;
+    return out;
+  }
+  return resampleLinear(input, fromRate, toRate);
 }
