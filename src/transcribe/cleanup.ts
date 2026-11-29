@@ -1,5 +1,6 @@
 import { OPEN_STRINGS } from '../notation/pitch';
 import type { NoteEvent } from '../notation/types';
+import { retainMusicalVoices } from './salience';
 import { mergeSamePitch } from './score';
 
 /** Open G. Notes below this are under the fiddle's range when the filter is on. */
@@ -26,7 +27,10 @@ export function cleanupNotes(notes: NoteEvent[], options: CleanupOptions): NoteE
   if (options.fiddleRange) {
     next = next.filter((note) => note.pitches.every((pitch) => pitch >= FIDDLE_LOW && pitch <= 108));
   }
-  if (options.suppressGhosts) next = suppressGhosts(next);
+  if (options.suppressGhosts) {
+    next = suppressGhosts(next);
+    next = retainMusicalVoices(next);
+  }
   return mergeSamePitch(next, 0.05).sort((a, b) => a.start - b.start || a.pitches[0] - b.pitches[0]);
 }
 
@@ -46,9 +50,11 @@ function isGhost(note: NoteEvent, pitch: number, other: NoteEvent): boolean {
   const otherPitch = other.pitches[0];
   if (otherPitch == null) return false;
   const interval = pitch - otherPitch;
-  const harmonic = interval === 12 || interval === 19 || interval === 24;
+  const harmonic = interval === 12 || interval === 19 || interval === 24 || interval === 28 || interval === 36;
   const neighbor = Math.abs(interval) === 1;
   if (!harmonic && !neighbor) return false;
+  // A short note one octave above a much longer one is the tune over a drone.
+  if (interval === 12 && other.duration > note.duration * 2 && note.duration <= 1.2) return false;
   const overlap = Math.min(note.start + note.duration, other.start + other.duration) - Math.max(note.start, other.start);
   const alongside = note.start >= other.start - 0.03 && note.start <= other.start + other.duration + 0.04;
   if (harmonic && overlap < Math.min(note.duration, other.duration) * 0.45) return false;

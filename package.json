@@ -8,7 +8,8 @@
     "build": "tsc --noEmit && vite build",
     "preview": "vite preview --host 127.0.0.1",
     "test": "vitest run",
-    "typecheck": "tsc --noEmit"
+    "typecheck": "tsc --noEmit",
+    "eval": "node scripts/eval.mjs"
   },
   "dependencies": {
     "@spotify/basic-pitch": "^1.0.1",
@@ -20,6 +21,7 @@
     "vexflow": "^5.11.0"
   },
   "devDependencies": {
+    "puppeteer-core": "^24.15.0",
     "typescript": "^7.0.2",
     "vite": "^8.4.0",
     "vitest": "^5.1.2"
