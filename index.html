@@ -1,19 +1,96 @@
 <!DOCTYPE html>
-<html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Audio to sheet music</title>
+    <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='6' fill='%231b1714'/%3E%3Cpath d='M8 22 V10 h3 v8.2 a3.2 3.2 0 1 1-2-3 V10' fill='none' stroke='%23e3a23a' stroke-width='2'/%3E%3C/svg%3E" />
+    <style>
+      html, body { margin: 0; background: #1b1714; color: #f3efe6; }
+    </style>
+  </head>
+  <body>
+    <div id="app">
+      <header class="top">
+        <p class="eyebrow">Milestone 1</p>
+        <h1>Audio to sheet music</h1>
+        <p class="lede">
+          Load a recording, look at the whole clip on a musical spectrogram, and read a note list.
+          The staff is demo notation, not a transcription — pitch detection comes later, and it will
+          run in the browser.
+        </p>
+      </header>
 
-<head>
-    <script src="jspm_packages/system.js"></script>
-    <script src="config.js"></script>
-</head>
+      <section class="panel" aria-label="Audio source">
+        <div class="source-row">
+          <button type="button" id="sample">Sample fiddle clip</button>
+          <label class="file">
+            Choose file
+            <input id="file" type="file" accept="audio/*,.mp3,.wav,.ogg,.oga,.flac,.m4a,.aac,.webm,.mp4" />
+          </label>
+          <form id="url-form">
+            <input id="url" type="url" inputmode="url" placeholder="Audio file URL or YouTube link" autocomplete="off" />
+            <button type="submit">Import</button>
+          </form>
+        </div>
+        <details id="helper-details">
+          <summary>YouTube and blocked URLs</summary>
+          <p>
+            A normal audio link is fetched by the browser. If the host does not allow that, the
+            import fails here instead of hanging. YouTube never works as a direct fetch: it does
+            not send the headers a web page needs, and its media addresses are signed. Paste the
+            address of the optional local helper (or your own worker) and import again. The rest of
+            this page stays a static site.
+          </p>
+          <label class="helper-label">
+            Helper address
+            <input id="helper" type="url" placeholder="http://127.0.0.1:8787" autocomplete="off" />
+          </label>
+        </details>
+        <p id="status" role="status"></p>
+      </section>
 
-<body>
-    <audio id="audio" src="short_fiddle_part.mp3"></audio>
-    <canvas id="spectrogram" height="4096" width="1400"></canvas>
-    <!--        2048 4096 8192-->
-    <canvas id="sheetMusic" height="250" width="1000"></canvas>
-    <script>
-        System.import("js/sheetMusic.js");
-    </script>
-</body>
+      <section class="panel transport" aria-label="Playback">
+        <button type="button" id="play" disabled>Play</button>
+        <input id="seek" type="range" min="0" max="1000" value="0" step="1" disabled aria-label="Seek" />
+        <span id="clock">0:00.0 / 0:00.0</span>
+        <span id="readout">Click the spectrogram to seek. The pitch under the cursor is the scale later editing will use.</span>
+      </section>
 
+      <section class="panel" aria-label="Spectrogram">
+        <div class="section-head">
+          <h2>Spectrogram</h2>
+          <p>
+            Log frequency, one band per fraction of a semitone, from F3 through C8.
+            Amber lines are the violin open strings G, D, A, and E. Time runs left to right with the playhead.
+          </p>
+        </div>
+        <div class="spec" id="spec">
+          <div class="pitch-axis" id="pitch-axis"></div>
+          <div class="spec-scroll" id="spec-scroll">
+            <div class="spec-stage" id="spec-stage">
+              <div class="canvases" id="canvases">
+                <canvas id="bitmap"></canvas>
+                <canvas id="overlay"></canvas>
+              </div>
+              <div class="time-ruler" id="ruler"></div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <section class="panel staff-panel" aria-label="Staff">
+        <div class="section-head">
+          <h2>Staff</h2>
+          <p>
+            Drawn with VexFlow from a list of notes. Each note has one or more pitches, a start, and a duration.
+            The double-stops are chords. The highlight follows playback.
+          </p>
+        </div>
+        <div id="staff"></div>
+      </section>
+    </div>
+    <div id="drop" hidden>Drop an audio file to load it</div>
+    <script type="module" src="/src/main.ts"></script>
+  </body>
 </html>
