@@ -1,6 +1,8 @@
 # Audio to sheet music
 
-A browser app that loads a recording, draws a log-frequency spectrogram of the whole file, and renders a note list on a staff. This is milestone 1: the shell later milestones plug into. Nothing here calls a remote transcription API. Pitch detection, editing, and export are not in this version.
+A browser app that loads a recording, draws a log-frequency spectrogram, transcribes the audio on the device, and renders the notes on a staff. Nothing here calls a remote transcription API. The model is Spotify Basic Pitch, running in a Web Worker on TensorFlow.js (WASM). Its weights and the WASM runtime are files this site serves.
+
+Pitch is still a guess. The spectrogram is where you fix it: drag a box when a note is a semitone off, a little late, or the wrong length.
 
 The 2016 prototype loaded VexFlow through a jspm `System` loader that was never committed, so the page died with `System is not defined`. A live `AnalyserNode` painted the spectrogram while the file played, and the staff was a separate hardcoded staff. Those paths are gone.
 
@@ -11,23 +13,38 @@ npm install
 npm run dev
 ```
 
-`npm test` runs the unit tests. `npm run build` typechecks and writes a static site to `dist/`. `npm run preview` serves that build.
+`npm test` runs the unit tests. `npm run build` typechecks and writes a static site to `dist/`, including `dist/models/basic-pitch/` and `dist/vendor/tfjs/`. `npm run preview` serves that build.
 
-Open the dev server and press Play. Autoplay is blocked until that click. Space toggles playback. Arrow keys nudge the playhead. Click or drag the spectrogram to seek.
+Open the dev server. The sample clip loads, the spectrogram draws, and transcription starts on its own. The first run fetches the model (about 700 KB of weights) and the WASM engine (about 370 KB) from this site. After that they stay in the browser cache. TensorFlow.js itself is a separate script that loads only when transcription starts, not with the first paint.
+
+Space toggles playback. Arrow keys nudge the selected note, or seek when nothing is selected. Shift plus left or right changes the selected note's length. Ctrl+Z undoes an edit.
 
 ## What works
 
-- The bundled `short_fiddle_part.mp3` sample (about 9 seconds).
+- The bundled `short_fiddle_part.mp3` sample (about 9 seconds), plus a Double-stop button that synthesizes A4 and E5 together.
 - Choosing a local audio file, or dropping one on the page. The browser decodes it with `decodeAudioData` (MP3, WAV, OGG, FLAC, M4A, and the other formats that browser supports).
 - Importing a direct audio URL with `fetch`. If the host does not send CORS headers, the page says so instead of failing silently.
-- Play, pause, and seek, including a playhead on the spectrogram.
-- An offline STFT of the whole decoded buffer (not a scrolling live analyser). The vertical axis is semitones from F3 to C8, which covers the violin from just under the open G string through the harmonics above the fingerboard. Amber lines mark the open strings G, D, A, and E. Black-key bands make the axis a piano roll. Time runs left to right and stays aligned with playback.
-- A staff drawn with VexFlow 5 from a note list. A note has one or more MIDI pitches, a start time, and a duration. Several pitches are a chord, so double-stops render. The notes on screen are a demo in D major. They are not a transcription of the sample. The current note is highlighted while the file plays.
+- Play, pause, and seek. The time ruler under the spectrogram seeks. The playhead moves with playback, and the note under it is highlighted on the spectrogram and on the staff.
+- An offline STFT of the whole decoded buffer. The vertical axis is semitones from F3 to C8. Amber lines mark the open strings G, D, A, and E. Time runs left to right. Long files scroll.
+- Transcription with Basic Pitch. Each detected pitch is a note with a MIDI number, a start, a duration, and the model's amplitude as confidence and velocity. Onset threshold, frame threshold, and minimum length re-read the saved model output, so moving a slider does not run the network again. Notes that start together and have similar lengths become one chord on the staff. The quantizer is still the sixteenth-note grid from milestone 1.
+- A tempo estimate from the gaps between note starts, and a key estimate from the pitch classes. Both are written into the staff controls and can be overridden. Meter is 4/4, 3/4, 2/4, or 6/8.
+- Editing on the spectrogram. Drag a box horizontally to move it in time and vertically to change pitch; it snaps to a semitone. Drag either edge to resize. Click empty space to add a note (drag to set its length). Delete removes the selection. Undo and redo keep the last 100 edits. The staff redraws when the edit is committed.
+- A staff drawn with VexFlow 5. Several systems wrap on a wide page, and the staff panel scrolls.
+
+## Transcription quality
+
+Checked in headless Chrome against the production build, with the model and WASM loaded from the preview server and no requests to any other host.
+
+On `short_fiddle_part.mp3` the defaults (onset 0.5, frame 0.3, minimum length 128 ms) produce 35 notes, one of them grouped as a chord. Pitches run from A3 to G5, which is a normal fiddle range, and the boxes sit on the bright ridges. The tempo estimate is 120, and the key estimate is E minor (one sharp). The staff reads as a single-line phrase with a rest at the start, some short notes, and a few places where a sustained lower partial was chopped by the monophonic quantizer. It is a draft you can correct, not a finished part. If the tune is actually in D major, change the key control; D major and E minor share F-sharp, and the guess can go either way.
+
+The synthesized A4+E5 double-stop is detected: both pitches are present at the opening and the staff writes a chord. The same clip also produces extra notes a semitone or an octave away (13 notes, 3 chords at the defaults). Basic Pitch was trained on acoustic instruments, and a stack of sine harmonics makes it wobble. Delete the extras on the spectrogram.
+
+Changing the onset, frame, or minimum-length controls replaces the current note list from the saved model output. Undo once to get an edited list back.
 
 ## What does not work yet
 
-- Pitch detection. Nothing listens to the audio and writes notes.
-- Editing notes, by clicking the spectrogram or otherwise. The spectrogram does report the time and pitch under the cursor, and the same scale functions are what a later editor should call.
+- A second voice. The quantizer is still one voice. Overlapping notes that are not a chord (a drone under a melody, a late grace note) are cut so the bar can be drawn. The spectrogram keeps the original boxes.
+- Clean engraving. There is no beaming choice beyond what VexFlow does, no pickup-bar detection, and no swing. Ties stop at a system break.
 - MusicXML, MIDI, or PDF export.
 - YouTube, unless you run the optional helper below. A static page cannot download YouTube audio by itself.
 
@@ -73,22 +90,23 @@ npx wrangler deploy
 
 Paste the worker URL into the same helper field. Treat this as best-effort. YouTube often answers datacenter IPs with the bot check above, and signed URLs are returned as an error instead of being deciphered. When that happens the page shows the worker's message. Use the local helper.
 
-## Where later milestones plug in
+## Where the pieces live
 
 | Piece | File | Contract |
 | --- | --- | --- |
-| Note list | `src/notation/types.ts` | `NoteEvent`: `pitches` (MIDI, more than one is a chord), `start` and `duration` in seconds. A transcriber should return these. |
-| Staff | `src/notation/staff.ts` | Draws a `Score`. The current quantizer (`src/notation/quantize.ts`) snaps to sixteenths at the score tempo and is the piece the quantization milestone should replace. |
-| Spectrogram scale | `src/spectrogram/scale.ts` | `timeToX`, `xToTime`, `midiToY`, `yToMidi`, `freqToY`, `yToFreq`. Click editing should call these. y grows downward. |
-| Spectrogram view | `src/spectrogram/view.ts` | `mapping()` exposes that scale for the current file. Clicks already seek. |
-| STFT | `src/spectrogram/analyze.ts`, `worker.ts` | Offline spectrogram in a worker. A local model such as Basic Pitch via TensorFlow.js belongs in another worker next to this one, with weights hosted as static files. It needs to support polyphony. |
-| Playback | `src/audio/player.ts` | One `AudioContext`, `decodeAudioData`, play / pause / seek. |
+| Note list | `src/notation/types.ts` | `NoteEvent`: `pitches` (MIDI, more than one is a chord), `start` and `duration` in seconds, optional `confidence` and `velocity`. |
+| Model output | `src/transcribe/decode.ts` | Basic Pitch frames and onsets become that note list. One pitch per event. |
+| Inference | `src/transcribe/worker.ts` | WASM graph model. Weights from `models/basic-pitch/model.json` on this origin. |
+| Staff projection | `src/transcribe/score.ts` | Groups near-simultaneous pitches into chords, estimates tempo and key. |
+| Editing | `src/transcribe/edit.ts` | Move, resize, add, delete, undo, redo. The spectrogram calls these. |
+| Staff | `src/notation/staff.ts` | Draws a `Score`. Quantizing stays in `src/notation/quantize.ts`. |
+| Spectrogram scale | `src/spectrogram/scale.ts` | `timeToX`, `xToTime`, `midiToY`, `yToMidi`. Note boxes use these. |
 
-The page is plain TypeScript. The spectrogram and the audio graph are imperative, and the note list is a plain array, so a UI framework can wrap this later if the editor wants one. Nothing here requires one yet.
+Basic Pitch is Apache-2.0, Copyright 2022 Spotify AB. The windowing in the worker follows that library so the bundled graph sees the tensors it was trained on.
 
 ## GitHub Pages
 
-The workflow `.github/workflows/pages.yml` runs tests, builds with Vite `base: './'` (so the site works in a project subdirectory), and deploys `dist/` to Pages on every push to `master`.
+The workflow `.github/workflows/pages.yml` runs tests, builds with Vite `base: './'` (so the site works in a project subdirectory), checks that the model weights and WASM binaries are in `dist/`, and deploys `dist/` to Pages on every push to `master`.
 
 Before the first deploy, in the repository settings:
 
@@ -97,3 +115,5 @@ Before the first deploy, in the repository settings:
 3. Merge to `master` (or run the workflow by hand). If the `github-pages` environment asks for approval, approve it.
 
 The site URL will look like `https://<user>.github.io/audio2sheetmusic/`. Pages has to be available for this repository (a private repository needs a plan that includes Pages). No API key or server is required for the static site. YouTube keeps working only for someone running the helper on their own machine.
+
+`.npmrc` sets `legacy-peer-deps=true` because `@spotify/basic-pitch` still declares TensorFlow.js 3, while this app runs the model on TensorFlow.js 4.22. The note decoder is the only import from that package, and it does not load TensorFlow.

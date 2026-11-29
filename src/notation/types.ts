@@ -1,7 +1,8 @@
 /**
- * Interchange format for later milestones.
- * A transcriber returns `NoteEvent[]`. The editor will mutate the same list.
+ * Interchange format between transcription, editing, and the staff.
  * A chord (a fiddle double-stop, for example) is one event with several MIDI pitches.
+ * The spectrogram editor keeps one pitch per event and groups them into chords
+ * only when drawing the staff.
  */
 export interface NoteEvent {
   id: string;
@@ -11,6 +12,10 @@ export interface NoteEvent {
   start: number;
   /** Seconds. */
   duration: number;
+  /** Mean model activation, 0–1, when the note came from the transcriber. */
+  confidence?: number;
+  /** 0–1. Basic Pitch's amplitude is the velocity it would write into MIDI. */
+  velocity?: number;
 }
 
 export interface TimeSignature {
