@@ -25,6 +25,7 @@
         <div class="source-row">
           <button type="button" id="sample">Sample fiddle clip</button>
           <button type="button" id="double-stop" title="Synthesize A4 and E5 sounding together">Double-stop</button>
+          <button type="button" id="record" aria-pressed="false">Record</button>
           <label class="file">
             Choose file
             <input id="file" type="file" accept="audio/*,.mp3,.wav,.ogg,.oga,.flac,.m4a,.aac,.webm,.mp4" />
@@ -83,12 +84,16 @@
             <span>Minimum length <output id="min-length-value" for="min-length">128 ms</output></span>
             <input id="min-length" type="range" min="40" max="400" step="10" value="128" title="Drop notes shorter than this" />
           </label>
+          <label class="check"><input id="ghosts" type="checkbox" checked /> Drop ghost notes</label>
+          <label class="check"><input id="range-filter" type="checkbox" checked /> G3 and up</label>
           <div class="toolbar-buttons">
             <button type="button" id="undo" disabled>Undo</button>
             <button type="button" id="redo" disabled>Redo</button>
             <button type="button" id="delete-note" disabled>Delete note</button>
+            <button type="button" id="apply-settings" hidden>Apply settings</button>
           </div>
         </div>
+        <p id="settings-note" class="settings-note" hidden>These notes were edited. Apply settings to replace them. Undo still has the previous list.</p>
         <div class="spec" id="spec">
           <div class="pitch-axis" id="pitch-axis"></div>
           <div class="spec-scroll" id="spec-scroll">
@@ -107,9 +112,9 @@
         <div class="section-head">
           <h2>Staff</h2>
           <p>
-            The same notes, quantized to sixteenths at the tempo below. Pitches that start together
-            are written as a chord. The highlight follows the written rhythm, which sits on the grid
-            rather than on the raw box. Long tunes wrap onto more systems; scroll this panel to read them.
+            Quantized to sixteenths at the tempo below. Notes struck together are a chord.
+            A note that holds under the tune is a second voice, tied across beats and barlines.
+            MusicXML matches this staff. MIDI keeps the times you see on the spectrogram.
           </p>
         </div>
         <div class="toolbar" aria-label="Score settings">
@@ -144,6 +149,10 @@
               <option value="6/8">6/8</option>
             </select>
           </label>
+          <div class="toolbar-buttons">
+            <button type="button" id="export-midi" disabled>Download MIDI</button>
+            <button type="button" id="export-xml" disabled>Download MusicXML</button>
+          </div>
         </div>
         <div id="staff">
           <p class="staff-wait">Notes show up here after the clip is transcribed.</p>

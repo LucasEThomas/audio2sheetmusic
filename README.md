@@ -2,7 +2,7 @@
 
 A browser app that loads a recording, draws a log-frequency spectrogram, transcribes the audio on the device, and renders the notes on a staff. Nothing here calls a remote transcription API. The model is Spotify Basic Pitch, running in a Web Worker on TensorFlow.js (WASM). Its weights and the WASM runtime are files this site serves.
 
-Pitch is still a guess. The spectrogram is where you fix it: drag a box when a note is a semitone off, a little late, or the wrong length.
+Pitch is still a guess. The spectrogram is where you fix it: drag a box when a note is a semitone off, a little late, or the wrong length. The staff can hold a chord and a second voice, and you can download MIDI or MusicXML.
 
 The 2016 prototype loaded VexFlow through a jspm `System` loader that was never committed, so the page died with `System is not defined`. A live `AnalyserNode` painted the spectrogram while the file played, and the staff was a separate hardcoded staff. Those paths are gone.
 
@@ -26,24 +26,28 @@ Space toggles playback. Arrow keys nudge the selected note, or seek when nothing
 - Importing a direct audio URL with `fetch`. If the host does not send CORS headers, the page says so instead of failing silently.
 - Play, pause, and seek. The time ruler under the spectrogram seeks. The playhead moves with playback, and the note under it is highlighted on the spectrogram and on the staff.
 - An offline STFT of the whole decoded buffer. The vertical axis is semitones from F3 to C8. Amber lines mark the open strings G, D, A, and E. Time runs left to right. Long files scroll.
-- Transcription with Basic Pitch. Each detected pitch is a note with a MIDI number, a start, a duration, and the model's amplitude as confidence and velocity. Onset threshold, frame threshold, and minimum length re-read the saved model output, so moving a slider does not run the network again. Notes that start together and have similar lengths become one chord on the staff. The quantizer is still the sixteenth-note grid from milestone 1.
+- Transcription with Basic Pitch. Each detected pitch is a note with a MIDI number, a start, a duration, and the model's amplitude as confidence and velocity. Onset threshold, frame threshold, and minimum length re-read the saved model output, so moving a slider does not run the network again. If you have edited the notes, those controls wait for Apply settings instead of wiping the edits.
+- Cleanup on that same saved output: drop a weak note that overlaps a stronger one an octave, an octave-and-a-fifth, or a semitone away; merge notes of the same pitch that are split by a few dozen milliseconds; optionally keep only G3 and up.
 - A tempo estimate from the gaps between note starts, and a key estimate from the pitch classes. Both are written into the staff controls and can be overridden. Meter is 4/4, 3/4, 2/4, or 6/8.
 - Editing on the spectrogram. Drag a box horizontally to move it in time and vertically to change pitch; it snaps to a semitone. Drag either edge to resize. Click empty space to add a note (drag to set its length). Delete removes the selection. Undo and redo keep the last 100 edits. The staff redraws when the edit is committed.
-- A staff drawn with VexFlow 5. Several systems wrap on a wide page, and the staff panel scrolls.
+- A staff drawn with VexFlow 5 in one or two voices. Notes struck together, with similar lengths, are a chord. A note that keeps sounding under the tune is a second voice, tied across beats and barlines, with rests filling the gaps. Meter is 4/4, 3/4, 2/4, or 6/8. Several systems wrap on a wide page, and the staff panel scrolls.
+- Download MIDI (the spectrogram times, plus the chosen tempo, meter, and key) and MusicXML 3.1 (the same voices as the staff).
+- Record from the microphone, then transcribe that take. It is not a live stream.
 
 ## Transcription quality
 
 Checked in headless Chrome against the production build, with the model and WASM loaded from the preview server and no requests to any other host.
 
-On `short_fiddle_part.mp3` the defaults (onset 0.5, frame 0.3, minimum length 128 ms) produce 35 notes, one of them grouped as a chord. Pitches run from A3 to G5, which is a normal fiddle range, and the boxes sit on the bright ridges. The tempo estimate is 120, and the key estimate is E minor (one sharp). The staff reads as a single-line phrase with a rest at the start, some short notes, and a few places where a sustained lower partial was chopped by the monophonic quantizer. It is a draft you can correct, not a finished part. If the tune is actually in D major, change the key control; D major and E minor share F-sharp, and the guess can go either way.
+On `short_fiddle_part.mp3` the defaults (onset 0.5, frame 0.3, minimum length 128 ms, ghost suppression on, G3 and up) produce 35 notes, one chord, and a second voice, in E minor at 120 BPM. Pitches run from A3 to G5 and the boxes sit on the bright ridges. The second voice is the lower partials that overlap the tune, including a held E4 under the middle of the clip, so the staff is busier than a single fiddle line. It is a draft you can correct. E minor and D major are both plausible; the key control overrides the guess. The MusicXML download for this take is in E minor (one sharp, minor) at 120, with both voices, and the MIDI file's key-signature byte matches that.
 
-The synthesized A4+E5 double-stop is detected: both pitches are present at the opening and the staff writes a chord. The same clip also produces extra notes a semitone or an octave away (13 notes, 3 chords at the defaults). Basic Pitch was trained on acoustic instruments, and a stack of sine harmonics makes it wobble. Delete the extras on the spectrogram.
+The synthesized A4+E5 double-stop is detected as a chord at the opening. Ghost suppression removes the weak octave above it. Semitone smears that are clearly weaker and start during the real notes are dropped too. What remains is still more than two pitches: the model wobbles across neighboring notes as the synthetic harmonics ring (10 notes, 2 chords, 2 voices at an estimated 137 BPM). Delete the extras on the spectrogram.
 
 Changing the onset, frame, or minimum-length controls replaces the current note list from the saved model output. Undo once to get an edited list back.
 
 ## What does not work yet
 
-- A second voice. The quantizer is still one voice. Overlapping notes that are not a chord (a drone under a melody, a late grace note) are cut so the bar can be drawn. The spectrogram keeps the original boxes.
+- More than two simultaneous lines. A third overlapping note is placed in the lower voice and can shorten whatever was already there.
+- Ghost suppression only removes a note that is clearly weaker than the one it sits on. A real octave double-stop, with similar strength, stays.
 - Clean engraving. There is no beaming choice beyond what VexFlow does, no pickup-bar detection, and no swing. Ties stop at a system break.
 - MusicXML, MIDI, or PDF export.
 - YouTube, unless you run the optional helper below. A static page cannot download YouTube audio by itself.
@@ -97,9 +101,11 @@ Paste the worker URL into the same helper field. Treat this as best-effort. YouT
 | Note list | `src/notation/types.ts` | `NoteEvent`: `pitches` (MIDI, more than one is a chord), `start` and `duration` in seconds, optional `confidence` and `velocity`. |
 | Model output | `src/transcribe/decode.ts` | Basic Pitch frames and onsets become that note list. One pitch per event. |
 | Inference | `src/transcribe/worker.ts` | WASM graph model. Weights from `models/basic-pitch/model.json` on this origin. |
-| Staff projection | `src/transcribe/score.ts` | Groups near-simultaneous pitches into chords, estimates tempo and key. |
+| Staff projection | `src/notation/quantize.ts` | `buildVoices` writes chords and a second voice on the sixteenth grid. |
+| Cleanup | `src/transcribe/cleanup.ts` | Harmonic and neighbor suppression, fragment merge, G3 filter. |
+| Export | `src/notation/musicxml.ts`, `src/notation/midi.ts` | MusicXML matches the staff. MIDI keeps the edited times. |
 | Editing | `src/transcribe/edit.ts` | Move, resize, add, delete, undo, redo. The spectrogram calls these. |
-| Staff | `src/notation/staff.ts` | Draws a `Score`. Quantizing stays in `src/notation/quantize.ts`. |
+| Staff | `src/notation/staff.ts` | Draws one or two voices from `buildVoices`. |
 | Spectrogram scale | `src/spectrogram/scale.ts` | `timeToX`, `xToTime`, `midiToY`, `yToMidi`. Note boxes use these. |
 
 Basic Pitch is Apache-2.0, Copyright 2022 Spotify AB. The windowing in the worker follows that library so the bundled graph sees the tensors it was trained on.

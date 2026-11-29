@@ -12,6 +12,33 @@ export function midiToVexKey(midi: number, keySignature: string): string {
   return `${name}/${octave}`;
 }
 
+/** MusicXML pitch spelling for the same key the staff uses. */
+export function midiToSpelled(midi: number, keySignature: string): { step: string; alter: number; octave: number } {
+  const pc = ((midi % 12) + 12) % 12;
+  const octave = Math.floor(midi / 12) - 1;
+  const name = (FLAT_KEYS.has(keySignature) ? FLAT_NAMES : SHARP_NAMES)[pc];
+  const step = name[0].toUpperCase();
+  const alter = name.includes('#') ? 1 : name.includes('b') ? -1 : 0;
+  return { step, alter, octave };
+}
+
+/** Circle-of-fifths count for a VexFlow key name. */
+export const KEY_FIFTHS: Record<string, number> = {
+  C: 0,
+  G: 1,
+  D: 2,
+  A: 3,
+  E: 4,
+  F: -1,
+  Bb: -2,
+  Eb: -3,
+  Am: 0,
+  Em: 1,
+  Bm: 2,
+  Dm: -1,
+  Gm: -2,
+};
+
 /** Nearest note name, e.g. "A4". Used by the spectrogram readout. */
 export function midiToNoteName(midi: number): string {
   const rounded = Math.round(midi);

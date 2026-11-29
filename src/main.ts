@@ -3,7 +3,9 @@ import { loadRemoteAudio, readAudioFile } from './audio/import';
 import { AudioPlayer } from './audio/player';
 import { synthesizeDoubleStop } from './audio/synth';
 import { formatTime } from './format';
+import { scoreToMusicXml } from './notation/musicxml';
 import { midiToNoteName } from './notation/pitch';
+import { buildVoices } from './notation/quantize';
 import { createStaff } from './notation/staff';
 import type { NoteEvent, Score, TimeSignature } from './notation/types';
 import { makeViewport } from './spectrogram/scale';
@@ -22,6 +24,7 @@ import {
   resizeNoteStart,
   sameMusic,
 } from './transcribe/edit';
+import { cleanupNotes, type CleanupOptions } from './transcribe/cleanup';
 import { estimateBpm, estimateKey, prepareForStaff } from './transcribe/score';
 import './styles.css';
 
@@ -46,6 +49,7 @@ const KEY_LABELS: Record<string, string> = {
 
 const sampleButton = mustGet<HTMLButtonElement>('sample');
 const doubleStopButton = mustGet<HTMLButtonElement>('double-stop');
+const recordButton = mustGet<HTMLButtonElement>('record');
 const fileInput = mustGet<HTMLInputElement>('file');
 const urlForm = mustGet<HTMLFormElement>('url-form');
 const urlInput = mustGet<HTMLInputElement>('url');
@@ -72,6 +76,12 @@ const meterSelect = mustGet<HTMLSelectElement>('meter');
 const undoButton = mustGet<HTMLButtonElement>('undo');
 const redoButton = mustGet<HTMLButtonElement>('redo');
 const deleteButton = mustGet<HTMLButtonElement>('delete-note');
+const applyButton = mustGet<HTMLButtonElement>('apply-settings');
+const settingsNote = mustGet<HTMLParagraphElement>('settings-note');
+const ghostInput = mustGet<HTMLInputElement>('ghosts');
+const rangeInput = mustGet<HTMLInputElement>('range-filter');
+const exportMidiButton = mustGet<HTMLButtonElement>('export-midi');
+const exportXmlButton = mustGet<HTMLButtonElement>('export-xml');
 
 const player = new AudioPlayer();
 const staff = createStaff(staffRoot);
@@ -109,6 +119,11 @@ let bpmTouched = false;
 let keyTouched = false;
 let transcribeState: 'idle' | 'running' | 'done' | 'error' = 'idle';
 let knobTimer = 0;
+let modelNotes: NoteEvent[] = [];
+let notesDirty = false;
+let settingsPending = false;
+let recorder: MediaRecorder | null = null;
+let recordStream: MediaStream | null = null;
 
 helperInput.value = readHelper();
 helperInput.addEventListener('change', () => {
@@ -126,6 +141,13 @@ sampleButton.addEventListener('click', () => {
 });
 doubleStopButton.addEventListener('click', () => {
   void loadDoubleStop();
+});
+recordButton.addEventListener('click', () => {
+  if (recorder && recorder.state === 'recording') {
+    recorder.stop();
+    return;
+  }
+  void startRecording();
 });
 fileInput.addEventListener('change', () => {
   const file = fileInput.files?.[0];
@@ -157,6 +179,15 @@ seekInput.addEventListener('input', () => {
 for (const input of [onsetInput, frameInput, minLengthInput]) {
   input.addEventListener('input', scheduleDecode);
 }
+ghostInput.addEventListener('change', scheduleDecode);
+rangeInput.addEventListener('change', scheduleDecode);
+applyButton.addEventListener('click', () => {
+  void redecode(true);
+});
+exportMidiButton.addEventListener('click', () => {
+  void exportMidi();
+});
+exportXmlButton.addEventListener('click', exportMusicXml);
 bpmInput.addEventListener('input', () => {
   bpmTouched = true;
   const value = Number(bpmInput.value);
@@ -465,7 +496,7 @@ async function finishTranscription(samples: Float32Array, rate: number, token: n
       setStatus(progressText(audioName, progress));
     });
     if (token !== loadToken) return;
-    const decoded = engine.decodeNotes(output, readOptions());
+    const decoded = cleanupNotes(engine.decodeNotes(output, readOptions()), readCleanup());
     if (!bpmTouched) {
       bpm = estimateBpm(decoded);
       bpmInput.value = String(bpm);
@@ -476,6 +507,8 @@ async function finishTranscription(samples: Float32Array, rate: number, token: n
     }
     spectrogram.setDefaultDuration(eighthNote());
     transcribeState = 'done';
+    modelNotes = decoded;
+    settingsPending = false;
     showNotes(decoded, 'reset');
   } catch (error) {
     if (token !== loadToken) return;
@@ -503,19 +536,28 @@ function scheduleDecode(): void {
   syncKnobLabels();
   window.clearTimeout(knobTimer);
   knobTimer = window.setTimeout(() => {
-    void redecode();
+    void redecode(false);
   }, 60);
 }
 
-async function redecode(): Promise<void> {
+async function redecode(force: boolean): Promise<void> {
   const token = loadToken;
   const engine = await ensureEngine();
   if (token !== loadToken || transcribeState === 'running') return;
   const output: ModelMatrices | null = engine.transcriber.output();
   if (!output) return;
-  const next = engine.decodeNotes(output, readOptions());
+  if (notesDirty && !force) {
+    settingsPending = true;
+    applyButton.hidden = false;
+    settingsNote.hidden = false;
+    setStatus('These notes were edited. Apply settings to replace them with the model output.');
+    return;
+  }
+  const next = cleanupNotes(engine.decodeNotes(output, readOptions()), readCleanup());
   if (token !== loadToken) return;
-  showNotes(next, 'commit');
+  modelNotes = next;
+  settingsPending = false;
+  showNotes(next, 'reset');
 }
 
 function readOptions(): DecodeOptions {
@@ -526,6 +568,10 @@ function readOptions(): DecodeOptions {
   };
 }
 
+function readCleanup(): CleanupOptions {
+  return { suppressGhosts: ghostInput.checked, fiddleRange: rangeInput.checked };
+}
+
 function showNotes(next: NoteEvent[], mode: 'reset' | 'commit'): void {
   if (mode === 'commit' && sameMusic(history.current, next)) notes = history.current;
   else {
@@ -534,6 +580,8 @@ function showNotes(next: NoteEvent[], mode: 'reset' | 'commit'): void {
     else history.commit(next);
   }
   if (selectedId && !notes.some((note) => note.id === selectedId)) selectedId = null;
+  notesDirty = !sameMusic(notes, modelNotes);
+  if (!notesDirty) settingsPending = false;
   syncNoteDataset();
   spectrogram.setNotes(toBoxes(notes), selectedId);
   renderScore();
@@ -542,14 +590,12 @@ function showNotes(next: NoteEvent[], mode: 'reset' | 'commit'): void {
 }
 
 function renderScore(): void {
-  const score: Score = {
-    notes: prepareForStaff(notes),
-    bpm,
-    timeSignature: meter,
-    keySignature,
-  };
-  staff.setScore(score);
+  staff.setScore(currentScore());
   staff.setActiveTime(player.currentTime);
+}
+
+function currentScore(): Score {
+  return { notes, bpm, timeSignature: meter, keySignature };
 }
 
 function applyEdit(source: NoteEvent[], edit: NoteEdit): { notes: NoteEvent[]; selectedId: string | null } {
@@ -574,6 +620,8 @@ function undo(): void {
   if (dragging || !history.canUndo) return;
   notes = history.undo();
   if (selectedId && !notes.some((note) => note.id === selectedId)) selectedId = null;
+  notesDirty = !sameMusic(notes, modelNotes);
+  if (!notesDirty) settingsPending = false;
   syncNoteDataset();
   spectrogram.setNotes(toBoxes(notes), selectedId);
   renderScore();
@@ -585,6 +633,8 @@ function redo(): void {
   if (dragging || !history.canRedo) return;
   notes = history.redo();
   if (selectedId && !notes.some((note) => note.id === selectedId)) selectedId = null;
+  notesDirty = !sameMusic(notes, modelNotes);
+  if (!notesDirty) settingsPending = false;
   syncNoteDataset();
   spectrogram.setNotes(toBoxes(notes), selectedId);
   renderScore();
@@ -622,7 +672,15 @@ function describeClip(): string {
   const key = KEY_LABELS[keySignature] ?? keySignature;
   const noteLabel = notes.length === 1 ? '1 note' : `${notes.length} notes`;
   const chordLabel = chords === 1 ? '1 chord' : `${chords} chords`;
-  return `${audioName} · ${formatTime(player.duration)} · ${sampleRate} Hz · ${noteLabel} · ${chordLabel} · ${key} · ${bpm} BPM`;
+  let voices = '';
+  if (bpm > 0) {
+    try {
+      if (buildVoices(currentScore()).some((measure) => measure.length > 1)) voices = ' · 2 voices';
+    } catch {
+      voices = '';
+    }
+  }
+  return `${audioName} · ${formatTime(player.duration)} · ${sampleRate} Hz · ${noteLabel} · ${chordLabel}${voices} · ${key} · ${bpm} BPM`;
 }
 
 function progressText(name: string, progress: TranscribeProgress): string {
@@ -646,6 +704,76 @@ function updateButtons(): void {
   undoButton.disabled = !history.canUndo;
   redoButton.disabled = !history.canRedo;
   deleteButton.disabled = !selectedId;
+  const blocked = notes.length === 0;
+  exportMidiButton.disabled = blocked;
+  exportXmlButton.disabled = blocked;
+  applyButton.hidden = !(notesDirty && settingsPending);
+  settingsNote.hidden = applyButton.hidden;
+}
+
+async function exportMidi(): Promise<void> {
+  if (notes.length === 0) return;
+  const { notesToMidi } = await import('./notation/midi');
+  const bytes = notesToMidi(notes, currentScore(), audioName || 'Transcription');
+  const copy = new Uint8Array(bytes.byteLength);
+  copy.set(bytes);
+  download(copy, `${fileStem(audioName)}.mid`, 'audio/midi');
+}
+
+function exportMusicXml(): void {
+  if (notes.length === 0) return;
+  const xml = scoreToMusicXml(currentScore(), audioName || 'Transcription');
+  download(xml, `${fileStem(audioName)}.musicxml`, 'application/vnd.recordare.musicxml+xml');
+}
+
+function download(data: BlobPart, filename: string, type: string): void {
+  const blob = new Blob([data], { type });
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement('a');
+  link.href = url;
+  link.download = filename;
+  link.click();
+  URL.revokeObjectURL(url);
+}
+
+function fileStem(name: string): string {
+  const stem = name.replace(/\.[a-z0-9]+$/i, '').trim();
+  return (stem || 'transcription').replace(/[^\w.-]+/g, '_');
+}
+
+async function startRecording(): Promise<void> {
+  if (!navigator.mediaDevices?.getUserMedia) {
+    setStatus('This browser cannot record from the microphone.', true);
+    return;
+  }
+  try {
+    recordStream = await navigator.mediaDevices.getUserMedia({ audio: true });
+  } catch {
+    setStatus('The browser did not allow the microphone.', true);
+    return;
+  }
+  const chunks: Blob[] = [];
+  const mimeType = MediaRecorder.isTypeSupported('audio/webm') ? 'audio/webm' : undefined;
+  recorder = new MediaRecorder(recordStream, mimeType ? { mimeType } : undefined);
+  recorder.ondataavailable = (event) => {
+    if (event.data.size > 0) chunks.push(event.data);
+  };
+  recorder.onstop = () => {
+    recordStream?.getTracks().forEach((track) => track.stop());
+    recordStream = null;
+    recordButton.textContent = 'Record';
+    recordButton.setAttribute('aria-pressed', 'false');
+    const blob = new Blob(chunks, { type: recorder?.mimeType || 'audio/webm' });
+    recorder = null;
+    void blob.arrayBuffer().then((data) => {
+      const token = ++loadToken;
+      void useAudio(data, 'Microphone', token);
+    });
+  };
+  recorder.start();
+  recordButton.textContent = 'Stop';
+  recordButton.setAttribute('aria-pressed', 'true');
+  setStatus('Recording from the microphone. Press Stop to transcribe it.');
 }
 
 function meterFrom(value: string): TimeSignature {

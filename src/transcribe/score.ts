@@ -27,7 +27,7 @@ const KEYS: ReadonlyArray<{ name: string; tonic: number; mode: 'major' | 'minor'
  * Join re-articulations of the same pitch that overlap or nearly touch.
  * Copies every event, so the editor's list is not mutated.
  */
-export function mergeSamePitch(notes: NoteEvent[]): NoteEvent[] {
+export function mergeSamePitch(notes: NoteEvent[], gapSec = SAME_PITCH_GAP_SEC): NoteEvent[] {
   const singles = notes.flatMap((note) =>
     note.pitches.map((pitch) => ({ ...note, pitches: [pitch] })),
   );
@@ -38,7 +38,7 @@ export function mergeSamePitch(notes: NoteEvent[]): NoteEvent[] {
     if (
       last &&
       last.pitches[0] === note.pitches[0] &&
-      note.start <= last.start + last.duration + SAME_PITCH_GAP_SEC
+      note.start <= last.start + last.duration + gapSec
     ) {
       const end = Math.max(last.start + last.duration, note.start + note.duration);
       last.duration = roundSec(end - last.start);
@@ -52,12 +52,12 @@ export function mergeSamePitch(notes: NoteEvent[]): NoteEvent[] {
 }
 
 /**
- * Notes the quantizer should see. Near-simultaneous pitches become one chord
- * event so a double-stop is not chopped into two melody notes. The existing
- * sixteenth-note quantizer is unchanged.
+ * Near-simultaneous pitches of similar length become one chord.
+ * This does not glue the same pitch across successive attacks.
  */
-export function prepareForStaff(notes: NoteEvent[]): NoteEvent[] {
-  const sorted = mergeSamePitch(notes).sort((a, b) => a.start - b.start || a.pitches[0] - b.pitches[0]);
+export function groupChords(notes: NoteEvent[]): NoteEvent[] {
+  const singles = notes.flatMap((note) => note.pitches.map((pitch) => ({ ...note, pitches: [pitch] })));
+  const sorted = singles.sort((a, b) => a.start - b.start || a.pitches[0] - b.pitches[0]);
   const clusters: NoteEvent[][] = [];
   for (const note of sorted) {
     const cluster = clusters[clusters.length - 1];
@@ -77,6 +77,11 @@ export function prepareForStaff(notes: NoteEvent[]): NoteEvent[] {
       velocity: group.reduce((max, note) => Math.max(max, note.velocity ?? 0), 0),
     };
   });
+}
+
+/** Merge broken attacks, then group double-stops. Used for the status count. */
+export function prepareForStaff(notes: NoteEvent[]): NoteEvent[] {
+  return groupChords(mergeSamePitch(notes));
 }
 
 function canJoin(cluster: NoteEvent[], note: NoteEvent): boolean {
