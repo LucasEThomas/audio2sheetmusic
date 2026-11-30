@@ -34,6 +34,41 @@ export const DOUBLE_STOP_CLIP: readonly BowedNote[] = [
   { midi: 74, start: 1.95, duration: 0.6, gain: 0.85 },
 ];
 
+/**
+ * Alternating ornaments and a short run. Each note is 35–45 ms, with a fast
+ * attack so the tone is already speaking inside that window. The reference
+ * is these notes; nothing here is taken from a recording.
+ */
+export const TRILL_CLIP: readonly BowedNote[] = [
+  ...ornament(78, 79, 0.18, 8, 0.035),
+  ...ornament(74, 76, 0.52, 6, 0.04),
+  ...[74, 76, 78, 79, 81, 83, 81, 79].map((midi, index) => ({
+    midi,
+    start: roundSec(0.86 + index * 0.045),
+    duration: 0.04,
+    attack: 0.006,
+    gain: 0.95,
+  })),
+];
+
+function ornament(low: number, high: number, start: number, count: number, duration: number): BowedNote[] {
+  const notes: BowedNote[] = [];
+  for (let index = 0; index < count; index++) {
+    notes.push({
+      midi: index % 2 === 0 ? low : high,
+      start: roundSec(start + index * duration),
+      duration,
+      attack: 0.006,
+      gain: 0.95,
+    });
+  }
+  return notes;
+}
+
+function roundSec(value: number): number {
+  return Math.round(value * 1000) / 1000;
+}
+
 export function toReference(notes: readonly BowedNote[]): NotePoint[] {
   return notes.map((note) => ({ pitch: note.midi, start: note.start, duration: note.duration }));
 }

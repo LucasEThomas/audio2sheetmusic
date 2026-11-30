@@ -3,11 +3,11 @@ import { synthesizeBowed } from '../audio/synth';
 import { buildVoices } from '../notation/quantize';
 import { cleanupNotes, DEFAULT_CLEANUP } from '../transcribe/cleanup';
 import { createTranscriber } from '../transcribe/client';
-import { DEFAULT_DECODE } from '../transcribe/constants';
+import { DEFAULT_DECODE, FAST_DECODE, type DecodeOptions } from '../transcribe/constants';
 import { modelOutputToNotes } from '../transcribe/decode';
 import { estimateBpm, prepareForStaff } from '../transcribe/score';
 import type { NoteEvent } from '../notation/types';
-import { DOUBLE_STOP_CLIP, DRONE_CLIP, MELODY_CLIP, toReference } from './clips';
+import { DOUBLE_STOP_CLIP, DRONE_CLIP, MELODY_CLIP, TRILL_CLIP, toReference } from './clips';
 import { FIDDLE_REFERENCE } from './fiddleReference';
 import { scoreTranscription, type NotePoint, type ScoreResult } from './metrics';
 
@@ -56,15 +56,25 @@ export async function runEvaluation(onStatus?: (message: string) => void): Promi
       await context.close();
     }
 
-    const synthesized: Array<{ name: string; notes: typeof MELODY_CLIP }> = [
+    const synthesized: Array<{ name: string; notes: typeof MELODY_CLIP; decode?: DecodeOptions }> = [
       { name: 'melody', notes: MELODY_CLIP },
       { name: 'melody-over-drone', notes: DRONE_CLIP },
       { name: 'double-stops', notes: DOUBLE_STOP_CLIP },
+      { name: 'trills-default', notes: TRILL_CLIP },
+      { name: 'trills-fast', notes: TRILL_CLIP, decode: FAST_DECODE },
     ];
     for (const clip of synthesized) {
       const tone = synthesizeBowed(clip.notes);
       report.clips.push(
-        await scoreClip(clip.name, tone.samples, tone.sampleRate, toReference(clip.notes), transcriber, onStatus),
+        await scoreClip(
+          clip.name,
+          tone.samples,
+          tone.sampleRate,
+          toReference(clip.notes),
+          transcriber,
+          onStatus,
+          clip.decode ?? DEFAULT_DECODE,
+        ),
       );
     }
   } finally {
@@ -80,6 +90,7 @@ async function scoreClip(
   reference: readonly NotePoint[],
   transcriber: ReturnType<typeof createTranscriber>,
   onStatus?: (message: string) => void,
+  decode: DecodeOptions = DEFAULT_DECODE,
 ): Promise<ClipReport> {
   onStatus?.(`Transcribing ${name}…`);
   const output = await transcriber.transcribe(samples, sampleRate, (progress) => {
@@ -87,7 +98,7 @@ async function scoreClip(
     if (progress.stage === 'model') onStatus?.(`Loading the transcription model… ${percent}%`);
     else if (progress.stage === 'infer') onStatus?.(`Transcribing ${name}… ${percent}%`);
   });
-  const notes = cleanupNotes(modelOutputToNotes(output, DEFAULT_DECODE), DEFAULT_CLEANUP);
+  const notes = cleanupNotes(modelOutputToNotes(output, decode), DEFAULT_CLEANUP);
   const hypothesis = toPoints(notes);
   const bpm = estimateBpm(notes);
   let voiceCount = 1;

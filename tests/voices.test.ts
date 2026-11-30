@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { demoScore } from '../src/notation/demo';
-import { buildMeasures, buildVoices, sixteenthsPerBar } from '../src/notation/quantize';
+import { buildMeasures, buildVoices, unitsPerBar } from '../src/notation/quantize';
 import type { NoteEvent, Score } from '../src/notation/types';
 
 function score(partial: Partial<Score> & Pick<Score, 'notes'>): Score {
@@ -19,7 +19,7 @@ function note(id: string, pitch: number, start: number, duration: number, confid
 function filled(measures: ReturnType<typeof buildVoices>): void {
   for (const voices of measures) {
     for (const slots of voices) {
-      expect(slots.reduce((sum, slot) => sum + slot.sixteenths, 0)).toBe(16);
+      expect(slots.reduce((sum, slot) => sum + slot.units, 0)).toBe(unitsPerBar({ beats: 4, beatValue: 4 }));
     }
   }
 }
@@ -53,7 +53,7 @@ describe('two-voice notation', () => {
     const lower = measures[0][1].filter((slot) => slot.kind === 'note');
     expect(upper.map((slot) => slot.pitches[0])).toEqual([74, 76, 77, 74]);
     expect(lower.map((slot) => slot.pitches[0])).toEqual([62]);
-    expect(lower[0].sixteenths).toBe(16);
+    expect(lower[0].units).toBe(192);
     filled(measures);
   });
 
@@ -74,7 +74,7 @@ describe('two-voice notation', () => {
         notes: [note('a', 72, 0, 3)],
       }),
     );
-    expect(three[0][0].reduce((sum, slot) => sum + slot.sixteenths, 0)).toBe(sixteenthsPerBar({ beats: 3, beatValue: 4 }));
+    expect(three[0][0].reduce((sum, slot) => sum + slot.units, 0)).toBe(unitsPerBar({ beats: 3, beatValue: 4 }));
 
     const six = buildVoices(
       score({
@@ -82,8 +82,8 @@ describe('two-voice notation', () => {
         notes: [note('a', 72, 0, 1.5), note('b', 74, 1.5, 1.5)],
       }),
     );
-    expect(six[0][0].reduce((sum, slot) => sum + slot.sixteenths, 0)).toBe(12);
-    expect(six[0][0].filter((slot) => slot.kind === 'note').map((slot) => slot.sixteenths)).toEqual([6, 6]);
+    expect(six[0][0].reduce((sum, slot) => sum + slot.units, 0)).toBe(unitsPerBar({ beats: 6, beatValue: 8 }));
+    expect(six[0][0].filter((slot) => slot.kind === 'note').map((slot) => slot.units)).toEqual([72, 72]);
   });
 
   it('does not split the demo phrase into a second voice', () => {
