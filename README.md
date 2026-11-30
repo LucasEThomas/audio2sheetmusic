@@ -123,9 +123,19 @@ Paste the worker URL into the same helper field. Treat this as best-effort. YouT
 
 Basic Pitch is Apache-2.0, Copyright 2022 Spotify AB. The windowing in the worker follows that library so the bundled graph sees the tensors it was trained on.
 
+## Advertising
+
+One display ad can sit in the footer, under the staff, away from the spectrogram and the controls. It is a single AdSense unit: no Auto ads, no popup, no sticky bar. The frame is 90px tall before a creative arrives, so the page does not jump.
+
+`VITE_ADS_ENABLED=true` or `false` forces the slot on or off. With the variable unset, `npm run build` turns it on and `npm run dev` and `npm test` leave it off. The unit id constant is `AD_SLOT_ID` in `src/ads/config.ts`. It is still `TODO`, so the footer reserves the space and does not request a creative until that id is a real AdSense unit.
+
+The AdSense script is inserted with `async` after the page is interactive and after transcription is idle. It loads on the main page, not in the transcription worker, and a failure there does not stop the model. `public/ads.txt` is copied to the site root.
+
+Visitors whose timezone or language looks like the EU, EEA, or UK get a short choice in the footer before a personalized ad. Accept stores `accepted` in `localStorage` (`audio2sheet.ad-consent`). Reject stores `rejected` and requests a non-personalized ad (`requestNonPersonalizedAds`). Ad preferences in the footer opens the choice again. The privacy note on the page describes the AdSense cookie.
+
 ## GitHub Pages
 
-The workflow `.github/workflows/pages.yml` runs tests, builds with Vite `base: './'` (so the site works in a project subdirectory), checks that the model weights and WASM binaries are in `dist/`, and deploys `dist/` to Pages on every push to `master`.
+The workflow `.github/workflows/pages.yml` runs tests, builds with Vite `base: './'` (so the site works in a project subdirectory), checks that the model weights and WASM binaries are in `dist/`, checks that `dist/ads.txt` is the AdSense record, and deploys `dist/` to Pages on every push to `master`.
 
 Before the first deploy, in the repository settings:
 
