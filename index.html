@@ -21,6 +21,22 @@
         </p>
       </header>
 
+      <!-- AD_SLOT_ID in src/ads/config.ts is TODO until an AdSense unit exists. The frame height is reserved. -->
+      <aside id="ad-slot" class="ad-slot" hidden aria-label="Advertisement">
+        <p class="ad-label">Advertisement</p>
+        <div id="ad-frame" class="ad-frame"></div>
+      </aside>
+      <div id="consent" class="consent" hidden role="region" aria-label="Ad choices">
+        <p>
+          The ad at the top of the page can use a Google AdSense cookie to be more relevant.
+          Accept allows that. Reject keeps the ad non-personalized.
+        </p>
+        <div class="consent-actions">
+          <button type="button" id="consent-accept">Accept</button>
+          <button type="button" id="consent-reject">Reject</button>
+        </div>
+      </div>
+
       <section class="panel" aria-label="Audio source">
         <div class="source-row">
           <button type="button" id="sample">Sample fiddle clip</button>
@@ -178,28 +194,13 @@
           <h2 id="privacy-heading">Privacy</h2>
           <p>
             Transcription runs on this device. Audio you open here is not sent to a transcription service.
-            The footer can show one Google AdSense display ad. If you accept, AdSense may store a cookie
+            The top of the page can show one Google AdSense display ad. If you accept, AdSense may store a cookie
             to measure that ad and remember what is relevant. Reject asks for a non-personalized ad and
             does not opt in to that personalization cookie. The choice stays in this browser until you
             change it with Ad preferences.
             <a href="https://policies.google.com/technologies/ads" rel="noopener noreferrer">How Google uses advertising cookies</a>.
           </p>
         </section>
-        <div id="consent" class="consent" hidden role="region" aria-label="Ad choices">
-          <p>
-            The footer ad can use a Google AdSense cookie to be more relevant.
-            Accept allows that. Reject keeps the ad non-personalized.
-          </p>
-          <div class="consent-actions">
-            <button type="button" id="consent-accept">Accept</button>
-            <button type="button" id="consent-reject">Reject</button>
-          </div>
-        </div>
-        <!-- AD_SLOT_ID in src/ads/config.ts is TODO until an AdSense unit exists. The frame height is reserved. -->
-        <aside id="ad-slot" class="ad-slot" hidden aria-label="Advertisement">
-          <p class="ad-label">Advertisement</p>
-          <div id="ad-frame" class="ad-frame"></div>
-        </aside>
         <p class="footer-meta">
           <a href="#privacy">Privacy</a>
           <button type="button" id="ad-preferences" hidden>Ad preferences</button>

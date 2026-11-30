@@ -7,8 +7,8 @@ export const ADSENSE_PUBLISHER_ID = 'ca-pub-6828196274457512';
 /**
  * AdSense ad unit slot id.
  * TODO: Replace this placeholder once the display unit exists in the AdSense console.
- * The unit has not been created yet. Until this is a numeric slot id, the footer
- * reserves the space and does not request a creative.
+ * The unit has not been created yet. Until this is a numeric slot id, the top
+ * banner reserves the space and does not request a creative.
  */
 export const AD_SLOT_ID = 'TODO';
 
