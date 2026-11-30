@@ -5,7 +5,7 @@ import { ANNOTATIONS_FPS, type DecodeOptions, type ModelMatrices } from './const
 import { nextNoteId } from './edit';
 import { mergeSamePitch } from './score';
 
-const MIN_OUTPUT_SECONDS = 0.03;
+const MIN_OUTPUT_SECONDS = 0.018;
 
 /**
  * Turns Basic Pitch's frame and onset matrices into the app's note list.
