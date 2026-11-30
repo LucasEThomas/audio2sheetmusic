@@ -1,7 +1,8 @@
 import { decodeAudio, looksLikeHtml, mixToMono } from './audio/buffer';
 import { loadRemoteAudio, readAudioFile } from './audio/import';
 import { AudioPlayer } from './audio/player';
-import { synthesizeDoubleStop } from './audio/synth';
+import { synthesizeSampleMelody } from './audio/sampleMelody';
+import { synthesizeDoubleStop, type SynthBuffer } from './audio/synth';
 import { formatTime } from './format';
 import { scoreToMusicXml } from './notation/musicxml';
 import { midiToNoteName } from './notation/pitch';
@@ -29,7 +30,6 @@ import { estimateBpm, estimateKey, prepareForStaff } from './transcribe/score';
 import './styles.css';
 
 const HELPER_KEY = 'audio2sheet.helper';
-const SAMPLE_URL = `${import.meta.env.BASE_URL}short_fiddle_part.mp3`;
 
 const KEY_LABELS: Record<string, string> = {
   C: 'C major',
@@ -412,26 +412,21 @@ async function runPageEvaluation(): Promise<void> {
 
 async function loadSample(): Promise<void> {
   const token = ++loadToken;
-  setStatus('Loading the sample clip…');
-  try {
-    const response = await fetch(SAMPLE_URL);
-    if (!response.ok) throw new Error(`Sample request failed (HTTP ${response.status}).`);
-    const data = await response.arrayBuffer();
-    if (token !== loadToken) return;
-    await useAudio(data, 'short_fiddle_part.mp3', token);
-  } catch (error) {
-    if (token !== loadToken) return;
-    fail(error instanceof Error ? error.message : 'Could not load the sample.');
-  }
+  setStatus('Synthesizing a sample melody…');
+  const tone = synthesizeSampleMelody();
+  await useBuffer(bufferFromSynth(tone), 'Sample melody', token);
 }
 
 async function loadDoubleStop(): Promise<void> {
   const token = ++loadToken;
   setStatus('Synthesizing an A4 and E5 double-stop…');
-  const tone = synthesizeDoubleStop();
+  await useBuffer(bufferFromSynth(synthesizeDoubleStop()), 'Double-stop A4 + E5', token);
+}
+
+function bufferFromSynth(tone: SynthBuffer): AudioBuffer {
   const buffer = player.context.createBuffer(1, tone.samples.length, tone.sampleRate);
   buffer.copyToChannel(new Float32Array(tone.samples), 0);
-  await useBuffer(buffer, 'Double-stop A4 + E5', token);
+  return buffer;
 }
 
 async function loadFile(file: File): Promise<void> {

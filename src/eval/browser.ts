@@ -22,28 +22,39 @@ export interface ClipReport {
 export interface EvalReport {
   onsetTolerancesSec: number[];
   clips: ClipReport[];
+  /** Clip names left out because their local audio file was not available. */
+  skipped: string[];
 }
 
 const TOLERANCES = [0.1, 0.2];
 
 /**
- * Transcribe the fiddle sample and the synthesized clips with the same
- * defaults as the page, then score onset and pitch. Runs only from `?eval=1`.
+ * Transcribe the synthesized clips, and the private fiddle clip when the
+ * eval harness has injected it, with the same defaults as the page. Then
+ * score onset and pitch. Runs only from `?eval=1`.
+ *
+ * The harness reads `local-samples/short_fiddle_part.mp3` and, when the file
+ * exists, sets `globalThis.__localFiddleMp3` to its base64 contents before
+ * the page loads. A missing file leaves that value empty and this clip is
+ * skipped. The recording is never fetched from the site.
  */
 export async function runEvaluation(onStatus?: (message: string) => void): Promise<EvalReport> {
   const transcriber = createTranscriber();
-  const report: EvalReport = { onsetTolerancesSec: TOLERANCES, clips: [] };
+  const report: EvalReport = { onsetTolerancesSec: TOLERANCES, clips: [], skipped: [] };
   try {
-    onStatus?.('Loading the fiddle sample…');
-    const response = await fetch(`${import.meta.env.BASE_URL}short_fiddle_part.mp3`);
-    if (!response.ok) throw new Error(`Sample request failed (HTTP ${response.status}).`);
-    const encoded = await response.arrayBuffer();
-    const context = new AudioContext();
-    const decoded = await context.decodeAudioData(encoded.slice(0));
-    report.clips.push(
-      await scoreClip('fiddle', mixToMono(decoded), decoded.sampleRate, FIDDLE_REFERENCE, transcriber, onStatus),
-    );
-    await context.close();
+    const fiddle = injectedFiddleBytes();
+    if (!fiddle) {
+      report.skipped.push('fiddle');
+      onStatus?.('Skipping the fiddle clip. local-samples/short_fiddle_part.mp3 is not available.');
+    } else {
+      onStatus?.('Decoding the local fiddle clip…');
+      const context = new AudioContext();
+      const decoded = await context.decodeAudioData(fiddle.slice(0));
+      report.clips.push(
+        await scoreClip('fiddle', mixToMono(decoded), decoded.sampleRate, FIDDLE_REFERENCE, transcriber, onStatus),
+      );
+      await context.close();
+    }
 
     const synthesized: Array<{ name: string; notes: typeof MELODY_CLIP }> = [
       { name: 'melody', notes: MELODY_CLIP },
@@ -113,4 +124,14 @@ function toPoints(notes: readonly NoteEvent[]): NotePoint[] {
 
 function round(value: number): number {
   return Math.round(value * 1000) / 1000;
+}
+
+/** Base64 MP3 placed on the page by `scripts/eval.mjs` before navigation. */
+function injectedFiddleBytes(): ArrayBuffer | null {
+  const encoded = (globalThis as { __localFiddleMp3?: string | null }).__localFiddleMp3;
+  if (!encoded) return null;
+  const binary = atob(encoded);
+  const bytes = new Uint8Array(binary.length);
+  for (let index = 0; index < binary.length; index++) bytes[index] = binary.charCodeAt(index);
+  return bytes.buffer;
 }

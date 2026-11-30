@@ -1,4 +1,6 @@
 node_modules/
+# Private recordings for `npm run eval`. Never commit or publish these.
+local-samples/
 dist/
 .DS_Store
 *.local
