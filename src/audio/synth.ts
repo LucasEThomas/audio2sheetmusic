@@ -9,6 +9,11 @@ export interface BowedNote {
   duration: number;
   /** Relative amplitude. Defaults to 0.9. */
   gain?: number;
+  /**
+   * Seconds to reach full amplitude. Defaults to 0.045, which the existing
+   * evaluation clips rely on. Shorter notes can pass a smaller attack.
+   */
+  attack?: number;
 }
 
 /**
@@ -29,7 +34,7 @@ export function synthesizeBowed(events: readonly BowedNote[], sampleRate = 22050
     let phase = 0;
     for (let index = startIndex; index < stopIndex; index++) {
       const time = (index - startIndex) / sampleRate;
-      const attack = Math.min(1, time / 0.045);
+      const attack = Math.min(1, time / (event.attack ?? 0.045));
       const release = Math.min(1, Math.max(0, (event.duration - time) / 0.07));
       const vibrato = 1 + 0.0035 * Math.sin(2 * Math.PI * 5.2 * time);
       phase += (2 * Math.PI * freq * vibrato) / sampleRate;

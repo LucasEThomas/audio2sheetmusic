@@ -1,5 +1,6 @@
 import { decodeAudio, looksLikeHtml, mixToMono } from './audio/buffer';
 import { loadRemoteAudio, readAudioFile } from './audio/import';
+import { clampSpeed, type ListenMode } from './audio/clock';
 import { AudioPlayer } from './audio/player';
 import { synthesizeSampleMelody } from './audio/sampleMelody';
 import { synthesizeDoubleStop, type SynthBuffer } from './audio/synth';
@@ -13,7 +14,7 @@ import { makeViewport } from './spectrogram/scale';
 import { createSpectrogram, type NoteEdit, type SpectrogramNote } from './spectrogram/view';
 import { renderSpectrogram } from './spectrogram/workerClient';
 import type { TranscribeProgress, Transcriber } from './transcribe/client';
-import { DEFAULT_DECODE, type DecodeOptions, type ModelMatrices } from './transcribe/constants';
+import { DEFAULT_DECODE, FAST_DECODE, type DecodeOptions, type ModelMatrices } from './transcribe/constants';
 import {
   addNote,
   deleteNote,
@@ -60,6 +61,17 @@ const progressEl = mustGet<HTMLProgressElement>('progress');
 const busyEl = mustGet<HTMLDivElement>('busy');
 const busyLabel = mustGet<HTMLParagraphElement>('busy-label');
 const playButton = mustGet<HTMLButtonElement>('play');
+const playNotesButton = mustGet<HTMLButtonElement>('play-notes');
+const listenModeInput = mustGet<HTMLSelectElement>('listen-mode');
+const balanceInput = mustGet<HTMLInputElement>('balance');
+const balanceValue = mustGet<HTMLOutputElement>('balance-value');
+const speedInput = mustGet<HTMLInputElement>('speed');
+const speedValue = mustGet<HTMLOutputElement>('speed-value');
+const speedHalfButton = mustGet<HTMLButtonElement>('speed-half');
+const speedThreeQuarterButton = mustGet<HTMLButtonElement>('speed-three-quarter');
+const presetDefaultButton = mustGet<HTMLButtonElement>('preset-default');
+const presetFastButton = mustGet<HTMLButtonElement>('preset-fast');
+const noteLabelsInput = mustGet<HTMLInputElement>('note-labels');
 const seekInput = mustGet<HTMLInputElement>('seek');
 const clock = mustGet<HTMLSpanElement>('clock');
 const readout = mustGet<HTMLSpanElement>('readout');
@@ -126,6 +138,7 @@ let notesDirty = false;
 let settingsPending = false;
 let recorder: MediaRecorder | null = null;
 let recordStream: MediaStream | null = null;
+let listenMode: ListenMode = 'both';
 
 helperInput.value = readHelper();
 helperInput.addEventListener('change', () => {
@@ -162,6 +175,35 @@ urlForm.addEventListener('submit', (event) => {
 });
 playButton.addEventListener('click', () => {
   void togglePlayback();
+});
+playNotesButton.addEventListener('click', () => {
+  void playNotes();
+});
+listenModeInput.addEventListener('change', () => {
+  listenMode = listenModeFrom(listenModeInput.value);
+  player.setListen(listenMode, Number(balanceInput.value));
+});
+balanceInput.addEventListener('input', () => {
+  syncBalanceLabel();
+  player.setListen(listenMode, Number(balanceInput.value));
+});
+speedInput.addEventListener('input', () => {
+  applySpeed(Number(speedInput.value));
+});
+speedHalfButton.addEventListener('click', () => {
+  applySpeed(0.5);
+});
+speedThreeQuarterButton.addEventListener('click', () => {
+  applySpeed(0.75);
+});
+presetDefaultButton.addEventListener('click', () => {
+  applyPreset(DEFAULT_DECODE);
+});
+presetFastButton.addEventListener('click', () => {
+  applyPreset(FAST_DECODE);
+});
+noteLabelsInput.addEventListener('change', () => {
+  staff.setNoteLabels(noteLabelsInput.checked);
 });
 seekInput.addEventListener('pointerdown', () => {
   seekHeld = true;
@@ -265,7 +307,7 @@ spectrogram.onEdit = (edit, phase) => {
 };
 
 player.onEnded = () => {
-  playButton.textContent = 'Play';
+  syncTransportLabels();
   paint(player.currentTime, false);
 };
 
@@ -366,6 +408,9 @@ async function boot(): Promise<void> {
   await document.fonts.load('16px Academico');
   await document.fonts.ready;
   syncKnobLabels();
+  syncBalanceLabel();
+  applySpeed(1);
+  staff.setNoteLabels(noteLabelsInput.checked);
   spectrogram.setDefaultDuration(eighthNote());
   if (new URLSearchParams(location.search).get('eval') === '1') {
     await runPageEvaluation();
@@ -628,6 +673,7 @@ function showNotes(next: NoteEvent[], mode: 'reset' | 'commit'): void {
   if (!notesDirty) settingsPending = false;
   syncNoteDataset();
   spectrogram.setNotes(toBoxes(notes), selectedId);
+  player.setNotes(notes);
   renderScore();
   updateButtons();
   if (transcribeState !== 'running') setStatus(describeClip());
@@ -680,6 +726,7 @@ function undo(): void {
   if (!notesDirty) settingsPending = false;
   syncNoteDataset();
   spectrogram.setNotes(toBoxes(notes), selectedId);
+  player.setNotes(notes);
   renderScore();
   updateButtons();
   setStatus(describeClip());
@@ -693,6 +740,7 @@ function redo(): void {
   if (!notesDirty) settingsPending = false;
   syncNoteDataset();
   spectrogram.setNotes(toBoxes(notes), selectedId);
+  player.setNotes(notes);
   renderScore();
   updateButtons();
   setStatus(describeClip());
@@ -770,10 +818,37 @@ function syncKnobLabels(): void {
   minLengthValue.textContent = `${Math.round(Number(minLengthInput.value))} ms`;
 }
 
+function applyPreset(options: DecodeOptions): void {
+  onsetInput.value = String(options.onsetThreshold);
+  frameInput.value = String(options.frameThreshold);
+  minLengthInput.value = String(options.minNoteLengthMs);
+  scheduleDecode();
+}
+
+function applySpeed(speed: number): void {
+  const next = clampSpeed(speed);
+  speedInput.value = String(next);
+  speedValue.textContent = `${next.toFixed(2)}×`;
+  player.setSpeed(next);
+}
+
+function syncBalanceLabel(): void {
+  const balance = Number(balanceInput.value);
+  const audio = Math.round((1 - balance) * 100);
+  const notesShare = Math.round(balance * 100);
+  balanceValue.textContent = `${audio}/${notesShare}`;
+}
+
+function listenModeFrom(value: string): ListenMode {
+  if (value === 'audio' || value === 'notes') return value;
+  return 'both';
+}
+
 function updateButtons(): void {
   undoButton.disabled = !history.canUndo;
   redoButton.disabled = !history.canRedo;
   deleteButton.disabled = !selectedId;
+  playNotesButton.disabled = player.duration <= 0 || notes.length === 0;
   const blocked = notes.length === 0;
   exportMidiButton.disabled = blocked;
   exportXmlButton.disabled = blocked;
@@ -855,9 +930,32 @@ function meterFrom(value: string): TimeSignature {
 async function togglePlayback(): Promise<void> {
   if (player.duration <= 0) return;
   await player.toggle();
-  playButton.textContent = player.isPlaying ? 'Pause' : 'Play';
+  syncTransportLabels();
   if (player.isPlaying) startClock();
   else paint(player.currentTime, false);
+}
+
+async function playNotes(): Promise<void> {
+  if (player.duration <= 0 || notes.length === 0) return;
+  const wasAudioOnly = listenMode === 'audio';
+  if (wasAudioOnly) {
+    listenMode = 'notes';
+    listenModeInput.value = 'notes';
+    player.setListen('notes', Number(balanceInput.value));
+  }
+  if (!player.isPlaying) await player.play();
+  else if (!wasAudioOnly) player.pause();
+  syncTransportLabels();
+  if (player.isPlaying) startClock();
+  else paint(player.currentTime, false);
+}
+
+function syncTransportLabels(): void {
+  const playing = player.isPlaying;
+  playButton.textContent = playing ? 'Pause' : 'Play';
+  playNotesButton.textContent = playing ? 'Pause' : 'Play notes';
+  playButton.setAttribute('aria-pressed', playing ? 'true' : 'false');
+  playNotesButton.setAttribute('aria-pressed', playing ? 'true' : 'false');
 }
 
 function startClock(): void {
@@ -875,7 +973,7 @@ function paint(time: number, follow: boolean): void {
   if (!seekHeld && duration > 0) seekInput.value = String(Math.round((time / duration) * 1000));
   spectrogram.setPlayhead(time, follow);
   staff.setActiveTime(time);
-  playButton.setAttribute('aria-pressed', player.isPlaying ? 'true' : 'false');
+  syncTransportLabels();
 }
 
 function fail(message: string): void {

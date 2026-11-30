@@ -76,6 +76,27 @@
         <button type="button" id="play" disabled>Play</button>
         <input id="seek" type="range" min="0" max="1000" value="0" step="1" disabled aria-label="Seek" />
         <span id="clock">0:00.0 / 0:00.0</span>
+        <div class="listen-row">
+          <button type="button" id="play-notes" disabled>Play notes</button>
+          <label class="knob">
+            <span>Listen</span>
+            <select id="listen-mode" aria-label="What to play">
+              <option value="audio">Audio only</option>
+              <option value="notes">Notes only</option>
+              <option value="both" selected>Both</option>
+            </select>
+          </label>
+          <label class="knob">
+            <span>Balance <output id="balance-value" for="balance">even</output></span>
+            <input id="balance" type="range" min="0" max="1" step="0.05" value="0.5" title="Left is the recording, right is the synthesized notes" />
+          </label>
+          <label class="knob">
+            <span>Speed <output id="speed-value" for="speed">1.00×</output></span>
+            <input id="speed" type="range" min="0.25" max="1.5" step="0.05" value="1" title="Slows the recording without changing its pitch" />
+          </label>
+          <button type="button" id="speed-half">0.5×</button>
+          <button type="button" id="speed-three-quarter">0.75×</button>
+        </div>
         <span id="readout">Drag a box to correct it. Click empty space to add a note. The time ruler seeks.</span>
         <details class="shortcuts">
           <summary>Keyboard shortcuts</summary>
@@ -112,8 +133,12 @@
           </label>
           <label class="knob">
             <span>Minimum length <output id="min-length-value" for="min-length">128 ms</output></span>
-            <input id="min-length" type="range" min="40" max="400" step="10" value="128" title="Drop notes shorter than this" />
+            <input id="min-length" type="range" min="20" max="400" step="1" value="128" title="Drop notes shorter than this. Fast ornaments sit around 20–30 ms." />
           </label>
+          <div class="toolbar-buttons">
+            <button type="button" id="preset-default">Default</button>
+            <button type="button" id="preset-fast" title="Lower onset, frame, and minimum length so trills and short notes survive">Fast / ornaments</button>
+          </div>
           <label class="check"><input id="ghosts" type="checkbox" checked /> Drop ghost notes</label>
           <label class="check"><input id="range-filter" type="checkbox" checked /> G3 and up</label>
           <div class="toolbar-buttons">
@@ -142,8 +167,9 @@
         <div class="section-head">
           <h2>Staff</h2>
           <p>
-            Quantized to sixteenths at the tempo below. Notes struck together are a chord.
+            Short notes can be 32nds, 64ths, or a triplet. Notes struck together are a chord.
             A note that holds under the tune is a second voice, tied across beats and barlines.
+            Note names follow the pitches, including after an edit.
             MusicXML matches this staff. MIDI keeps the times you see on the spectrogram.
           </p>
         </div>
@@ -179,6 +205,7 @@
               <option value="6/8">6/8</option>
             </select>
           </label>
+          <label class="check"><input id="note-labels" type="checkbox" checked /> Note names</label>
           <div class="toolbar-buttons">
             <button type="button" id="export-midi" disabled>Download MIDI</button>
             <button type="button" id="export-xml" disabled>Download MusicXML</button>

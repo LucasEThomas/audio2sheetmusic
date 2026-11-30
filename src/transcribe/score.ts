@@ -38,7 +38,8 @@ export function mergeSamePitch(notes: NoteEvent[], gapSec = SAME_PITCH_GAP_SEC):
     if (
       last &&
       last.pitches[0] === note.pitches[0] &&
-      note.start <= last.start + last.duration + gapSec
+      note.start <= last.start + last.duration + gapSec &&
+      !separatedByAnotherPitch(last, note, singles)
     ) {
       const end = Math.max(last.start + last.duration, note.start + note.duration);
       last.duration = roundSec(end - last.start);
@@ -72,7 +73,7 @@ export function groupChords(notes: NoteEvent[]): NoteEvent[] {
       id: group.map((note) => note.id).join('+'),
       pitches,
       start: roundSec(start),
-      duration: roundSec(Math.max(0.05, end - start)),
+      duration: roundSec(Math.max(0.02, end - start)),
       confidence: group.reduce((max, note) => Math.max(max, note.confidence ?? 0), 0),
       velocity: group.reduce((max, note) => Math.max(max, note.velocity ?? 0), 0),
     };
@@ -82,6 +83,22 @@ export function groupChords(notes: NoteEvent[]): NoteEvent[] {
 /** Merge broken attacks, then group double-stops. Used for the status count. */
 export function prepareForStaff(notes: NoteEvent[]): NoteEvent[] {
   return groupChords(mergeSamePitch(notes));
+}
+
+/**
+ * A later attack of the same pitch is a new note when a different pitch
+ * sounds between them, as in a trill. A gap with nothing in it is a split
+ * of one note and still merges.
+ */
+function separatedByAnotherPitch(before: NoteEvent, after: NoteEvent, all: NoteEvent[]): boolean {
+  const gapStart = before.start + before.duration;
+  const gapEnd = after.start;
+  if (gapEnd <= gapStart) return false;
+  return all.some((other) => {
+    if (other === before || other === after) return false;
+    if (other.pitches[0] === before.pitches[0]) return false;
+    return other.start < gapEnd && other.start + other.duration > gapStart;
+  });
 }
 
 function canJoin(cluster: NoteEvent[], note: NoteEvent): boolean {

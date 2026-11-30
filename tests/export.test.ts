@@ -48,7 +48,7 @@ describe('MusicXML and MIDI export', () => {
     for (const measure of groupMeasures(xml)) {
       for (const voice of [1, 2]) {
         const total = measure.filter((item) => item.voice === voice).reduce((sum, item) => sum + item.duration, 0);
-        expect(total).toBe(16);
+        expect(total).toBe(192);
       }
     }
   });

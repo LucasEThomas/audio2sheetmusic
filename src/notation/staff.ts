@@ -1,5 +1,7 @@
 import {
   Accidental,
+  Annotation,
+  AnnotationVerticalJustify,
   BarlineType,
   Beam,
   Dot,
@@ -9,9 +11,10 @@ import {
   Stave,
   StaveNote,
   StaveTie,
+  Tuplet,
   Voice,
 } from 'vexflow/bravura';
-import { midiToVexKey } from './pitch';
+import { midiToNoteName, midiToVexKey } from './pitch';
 import { buildVoices, durationToken, type MeasureSlot } from './quantize';
 import type { Score, TimeSignature } from './types';
 
@@ -20,6 +23,13 @@ export interface StaffView {
   showMessage(text: string, kind?: 'wait' | 'error'): void;
   setActiveTime(time: number): void;
   resize(): void;
+  setNoteLabels(show: boolean): void;
+}
+
+/** Scientific pitch names drawn on the staff. The lower voice sits above the note. */
+export function noteAnnotations(pitches: readonly number[], voiceIndex: number): Array<{ text: string; above: boolean }> {
+  const above = voiceIndex === 1;
+  return pitches.map((pitch) => ({ text: midiToNoteName(pitch), above }));
 }
 
 interface DrawnNote {
@@ -42,6 +52,7 @@ const ACTIVE_COLOR = '#9a3412';
  */
 export function createStaff(container: HTMLElement): StaffView {
   let score: Score | null = null;
+  let showLabels = true;
   let activeTime = -1;
   let activeKey = '';
   let lastWidth = 0;
@@ -82,6 +93,12 @@ export function createStaff(container: HTMLElement): StaffView {
       if (!score || Math.abs(width - lastWidth) < 8) return;
       draw();
     },
+    setNoteLabels(show) {
+      if (showLabels === show) return;
+      showLabels = show;
+      container.dataset.labels = show ? 'on' : 'off';
+      if (score) draw();
+    },
   };
 
   function draw(): void {
@@ -110,7 +127,8 @@ export function createStaff(container: HTMLElement): StaffView {
     const gap = 18;
     const staveWidth = Math.floor((available - gap * (perRow - 1)) / perRow);
     const twoVoices = measures.some((voices) => voices.length > 1);
-    const rowHeight = twoVoices ? 230 : 188;
+    const rowHeight = (twoVoices ? 246 : 196) + (showLabels ? 36 : 0);
+    container.dataset.labels = showLabels ? 'on' : 'off';
     const rows = Math.ceil(measures.length / perRow);
     const height = rows * rowHeight + 8;
     const renderer = new Renderer(container as HTMLDivElement, Renderer.Backends.SVG);
@@ -186,11 +204,19 @@ export function createStaff(container: HTMLElement): StaffView {
     stave.setContext(layout.context).draw();
 
     const voices = voiceSlots.map((slots, voiceIndex) => {
+      let continued = false;
       const tickables = slots.map((slot) => {
-        const note = makeNote(slot, layout.current.keySignature, voiceSlots.length > 1 ? voiceIndex : -1);
+        const note = makeNote(
+          slot,
+          layout.current.keySignature,
+          voiceSlots.length > 1 ? voiceIndex : -1,
+          showLabels && !continued,
+        );
+        continued = slot.kind === 'note' && slot.tieToNext;
         drawn.push({ slot, note, voice: voiceIndex, rowTop: y });
         return note;
       });
+      attachTuplets(slots, tickables);
       const voice = new Voice({
         numBeats: layout.current.timeSignature.beats,
         beatValue: layout.current.timeSignature.beatValue,
@@ -271,9 +297,9 @@ export function createStaff(container: HTMLElement): StaffView {
   return api;
 }
 
-function makeNote(slot: MeasureSlot, keySignature: string, voiceIndex: number): StaveNote {
+function makeNote(slot: MeasureSlot, keySignature: string, voiceIndex: number, showLabels: boolean): StaveNote {
   const rest = slot.kind === 'rest';
-  const token = durationToken(slot.sixteenths, rest);
+  const token = durationToken(slot.units, rest);
   const note = new StaveNote({
     keys: rest ? ['b/4'] : slot.pitches.map((midi) => midiToVexKey(midi, keySignature)),
     duration: token,
@@ -282,7 +308,31 @@ function makeNote(slot: MeasureSlot, keySignature: string, voiceIndex: number): 
     stemDirection: rest || voiceIndex < 0 ? undefined : voiceIndex === 0 ? STEM_UP : STEM_DOWN,
   });
   if (token.includes('d')) Dot.buildAndAttach([note], { all: true });
+  if (showLabels && !rest) {
+    for (const [index, label] of noteAnnotations(slot.pitches, voiceIndex).entries()) {
+      const annotation = new Annotation(label.text);
+      annotation.setFont('Academico', 11, 'normal');
+      annotation.setVerticalJustification(label.above ? AnnotationVerticalJustify.TOP : AnnotationVerticalJustify.BOTTOM);
+      note.addModifier(annotation, index);
+    }
+  }
   return note;
+}
+
+function attachTuplets(slots: MeasureSlot[], tickables: StaveNote[]): void {
+  const groups = new Map<number, StaveNote[]>();
+  slots.forEach((slot, index) => {
+    const mark = slot.tuplet;
+    const note = tickables[index];
+    if (!mark || !note || slot.kind !== 'note') return;
+    const group = groups.get(mark.group) ?? [];
+    group.push(note);
+    groups.set(mark.group, group);
+  });
+  for (const notes of groups.values()) {
+    if (notes.length < 2) continue;
+    new Tuplet(notes, { numNotes: notes.length, notesOccupied: 2 });
+  }
 }
 
 function beamGroups(time: TimeSignature): Fraction[] | undefined {

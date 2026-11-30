@@ -26,6 +26,16 @@ export const DEFAULT_DECODE: DecodeOptions = {
   minNoteLengthMs: 128,
 };
 
+/**
+ * Settings for ornaments and fast fiddle. The page preset uses these.
+ * The default above stays put so a slower take is not flooded with fragments.
+ */
+export const FAST_DECODE: DecodeOptions = {
+  onsetThreshold: 0.25,
+  frameThreshold: 0.15,
+  minNoteLengthMs: 25,
+};
+
 export interface ModelMatrices {
   frames: Float32Array;
   onsets: Float32Array;
