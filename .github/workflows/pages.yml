@@ -32,6 +32,12 @@ jobs:
             echo "legacy/whole_song.mp3 must not be published"
             exit 1
           fi
+          test -s dist/ads.txt
+          grep -qx 'google.com, pub-6828196274457512, DIRECT, f08c47fec0942fa0' dist/ads.txt
+          if grep -R -E 'googlesyndication|adsbygoogle|ca-pub-' dist/assets/worker-*.js; then
+            echo "ad code leaked into a worker bundle"
+            exit 1
+          fi
       - name: Ship the transcription model with the site
         run: |
           test -s dist/models/basic-pitch/model.json

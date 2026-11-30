@@ -371,7 +371,22 @@ async function boot(): Promise<void> {
     await runPageEvaluation();
     return;
   }
+  scheduleAds();
   await loadSample();
+}
+
+function scheduleAds(): void {
+  const start = () => {
+    void import('./ads/mount')
+      .then((mod) => {
+        mod.mountAds();
+      })
+      .catch(() => {
+        /* A failed ad chunk must not affect transcription. */
+      });
+  };
+  if (typeof requestIdleCallback === 'function') requestIdleCallback(start, { timeout: 8000 });
+  else window.setTimeout(start, 1500);
 }
 
 async function runPageEvaluation(): Promise<void> {
