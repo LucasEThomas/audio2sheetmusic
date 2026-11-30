@@ -43,12 +43,23 @@ describe('ad flag', () => {
     );
   });
 
-  it('reserves the footer slot in the page and does not ship a blocking or auto ad tag', () => {
+  it('reserves a top banner and does not ship a blocking or auto ad tag', () => {
     const html = readFileSync('index.html', 'utf8');
     const css = readFileSync('src/styles.css', 'utf8');
     const main = readFileSync('src/main.ts', 'utf8');
-    expect(html).toContain('id="ad-slot"');
-    expect(html).toContain('id="consent"');
+    const headerAt = html.indexOf('<header');
+    const slotAt = html.indexOf('id="ad-slot"');
+    const consentAt = html.indexOf('id="consent"');
+    const controlsAt = html.indexOf('aria-label="Audio source"');
+    const footerAt = html.indexOf('<footer');
+    const prefsAt = html.indexOf('id="ad-preferences"');
+    expect(headerAt).toBeGreaterThan(-1);
+    expect(slotAt).toBeGreaterThan(headerAt);
+    expect(consentAt).toBeGreaterThan(slotAt);
+    expect(controlsAt).toBeGreaterThan(consentAt);
+    expect(footerAt).toBeGreaterThan(controlsAt);
+    expect(prefsAt).toBeGreaterThan(footerAt);
+    expect(html.slice(footerAt)).not.toContain('id="ad-slot"');
     expect(html).toContain('>Accept<');
     expect(html).toContain('>Reject<');
     expect(html).toContain('Ad preferences');
@@ -57,9 +68,12 @@ describe('ad flag', () => {
     expect(html).not.toContain('pagead2.googlesyndication.com');
     expect(html).not.toContain('enable_page_level_ads');
     const frame = css.match(/\.ad-frame\s*\{[^}]+\}/)?.[0] ?? '';
+    const slot = css.match(/\.ad-slot\s*\{[^}]+\}/)?.[0] ?? '';
     expect(frame).toContain('height: 90px');
     expect(frame).toContain('min-height: 90px');
     expect(frame).not.toMatch(/fixed|sticky/);
+    expect(slot).not.toMatch(/fixed|sticky/);
+    expect(css).toMatch(/\.ad-frame\s*\{\s*height:\s*50px;\s*min-height:\s*50px;\s*\}/);
     expect(main).toMatch(/\n\s+scheduleAds\(\);\n\s+await loadSample\(\);/);
     expect(main).not.toContain("await import('./ads/mount')");
   });

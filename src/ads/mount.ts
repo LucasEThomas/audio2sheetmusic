@@ -28,7 +28,7 @@ let quietReached = false;
 let preferencesOpen = false;
 
 /**
- * Shows the footer choice and the reserved slot. The AdSense script is a
+ * Shows the top banner and the choice under it. The AdSense script is a
  * separate async request, started only after transcription has gone idle,
  * and only when `AD_SLOT_ID` is a real unit. One display slot, no Auto ads.
  */
@@ -52,6 +52,7 @@ function wire(): void {
     preferences.addEventListener('click', () => {
       preferencesOpen = true;
       paint();
+      document.getElementById('consent')?.scrollIntoView({ block: 'nearest' });
     });
   }
   document.getElementById('consent-accept')?.addEventListener('click', () => choose('accepted'));
@@ -99,7 +100,7 @@ function loadScriptIfNeeded(): void {
     ins.setAttribute('data-ad-format', 'horizontal');
     ins.style.display = 'block';
     ins.style.width = '100%';
-    ins.style.height = '90px';
+    ins.style.height = '100%';
     if (plan.requestNonPersonalizedAds) ins.setAttribute('data-npa', '1');
     frame.replaceChildren(ins);
 

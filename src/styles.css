@@ -420,7 +420,7 @@ progress {
 
 .consent {
   max-width: 68ch;
-  margin-top: 16px;
+  margin-top: 12px;
   padding: 12px 14px;
   background: var(--bg-raise);
   border: 1px solid var(--line);
@@ -440,7 +440,7 @@ progress {
 }
 
 .ad-slot {
-  margin-top: 18px;
+  margin: 8px 0 0;
   max-width: 728px;
 }
 
@@ -464,7 +464,7 @@ progress {
 .ad-frame .adsbygoogle {
   display: block;
   width: 100%;
-  height: 90px;
+  height: 100%;
 }
 
 .footer-meta {
@@ -496,4 +496,5 @@ progress {
   .top h1 { font-size: 1.8rem; }
   .transport { grid-template-columns: auto 1fr; }
   #clock { grid-column: 1 / -1; }
+  .ad-frame { height: 50px; min-height: 50px; }
 }
