@@ -56,9 +56,9 @@ function isGhost(note: NoteEvent, pitch: number, other: NoteEvent): boolean {
   // A short note one octave above a much longer one is the tune over a drone.
   if (interval === 12 && other.duration > note.duration * 2 && note.duration <= 1.2) return false;
   const overlap = Math.min(note.start + note.duration, other.start + other.duration) - Math.max(note.start, other.start);
-  const alongside = note.start >= other.start - 0.03 && note.start <= other.start + other.duration + 0.04;
   if (harmonic && overlap < Math.min(note.duration, other.duration) * 0.45) return false;
-  if (neighbor && overlap <= 0.02 && !alongside) return false;
+  // A semitone that barely overlaps is the next ornament, not a smear beside a held note.
+  if (neighbor && overlap <= 0.005) return false;
   return strength(note) < strength(other) * 0.72;
 }
 

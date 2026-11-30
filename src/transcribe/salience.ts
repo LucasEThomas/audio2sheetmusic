@@ -57,7 +57,7 @@ function collapseToRealVoices(notes: NoteEvent[]): NoteEvent[] {
   // on the staff, including a few dozen milliseconds of legato. End the earlier
   // melody note as the next one begins.
   separateMelody(kept, drones);
-  return kept.filter((note) => drones.has(note) || doubles.has(note) || note.duration >= 0.08);
+  return kept.filter((note) => drones.has(note) || doubles.has(note) || note.duration >= 0.02);
 }
 
 /**

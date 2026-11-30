@@ -49,6 +49,16 @@ describe('transcription cleanup', () => {
     expect(cleaned[0].duration).toBeGreaterThan(0.4);
   });
 
+  it('keeps the notes of a trill instead of merging or dropping them', () => {
+    const trill = [0, 1, 2, 3, 4, 5].map((index) =>
+      note(String(index), index % 2 === 0 ? 78 : 79, index * 0.03, 0.028, 0.8),
+    );
+    const cleaned = cleanupNotes(trill, { suppressGhosts: true, fiddleRange: true });
+    expect(cleaned).toHaveLength(trill.length);
+    expect(cleaned.map((item) => item.pitches[0])).toEqual(trill.map((item) => item.pitches[0]));
+    expect(cleaned.every((item) => item.duration <= 0.04)).toBe(true);
+  });
+
   it('filters to the open G and above when asked', () => {
     const cleaned = cleanupNotes(
       [note('below', 53, 0, 0.3, 0.9), note('g', 55, 0.4, 0.3, 0.9), note('a', 69, 0.8, 0.3, 0.9)],
