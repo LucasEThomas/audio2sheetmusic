@@ -1,10 +1,15 @@
 /**
- * Score the in-browser transcriber against the fiddle reference and the
- * synthesized clips. Serves nothing itself: start `npm run preview` first.
+ * Score the in-browser transcriber against the synthesized clips, and against
+ * a private fiddle clip when it is on disk. Serves nothing itself: start
+ * `npm run preview` first.
  *
  *   npm run build && npm run preview
  *   npm run eval
- *   npm run eval -- --long   # also time legacy/whole_song.mp3 (never shipped)
+ *   npm run eval -- --long   # also time local-samples/whole_song.mp3 when present
+ *
+ * The fiddle clip is read from `local-samples/short_fiddle_part.mp3` (gitignored).
+ * If that file is missing, the fiddle score is skipped and the synthesized
+ * clips still run. Neither recording is part of the site.
  */
 import { mkdtemp, readFile, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -17,6 +22,12 @@ const chrome = process.env.CHROME_PATH ?? '/usr/bin/google-chrome-stable';
 const base = process.env.EVAL_URL ?? 'http://127.0.0.1:4173/';
 const longOnly = process.argv.includes('--long-only');
 const long = longOnly || process.argv.includes('--long');
+const fiddlePath = resolve(root, 'local-samples/short_fiddle_part.mp3');
+const longPath = resolve(root, 'local-samples/whole_song.mp3');
+
+const fiddleBytes = await readOptional(fiddlePath);
+if (fiddleBytes) console.log(`Using ${fiddlePath} (${fiddleBytes.length} bytes).`);
+else console.log('local-samples/short_fiddle_part.mp3 is absent; the fiddle clip will be skipped.');
 
 const browser = await puppeteer.launch({
   executablePath: chrome,
@@ -28,6 +39,9 @@ try {
   if (!longOnly) {
     const page = await browser.newPage();
     page.setDefaultTimeout(180000);
+    await page.evaluateOnNewDocument((encoded) => {
+      globalThis.__localFiddleMp3 = encoded;
+    }, fiddleBytes ? fiddleBytes.toString('base64') : null);
     await page.goto(`${base}?eval=1`, { waitUntil: 'domcontentloaded' });
     await page.waitForFunction(
       () => document.documentElement.dataset.eval || document.documentElement.dataset.evalError,
@@ -51,6 +65,7 @@ try {
 }
 
 function printReport(report) {
+  if (report.skipped?.length) console.log(`Skipped: ${report.skipped.join(', ')}`);
   const header = ['clip', 'voices', 'chords', 'tol', 'prec', 'recall', 'f1', 'match', 'ref', 'hyp'];
   const rows = [header];
   for (const clip of report.clips) {
@@ -75,11 +90,24 @@ function printReport(report) {
   }
 }
 
+async function readOptional(file) {
+  try {
+    return await readFile(file);
+  } catch (error) {
+    if (error && error.code === 'ENOENT') return null;
+    throw error;
+  }
+}
+
 async function timeLongFile(browser) {
+  const file = longPath;
+  const present = await readOptional(file);
+  if (!present) {
+    console.log('Skipping the long timing run: local-samples/whole_song.mp3 is absent.');
+    return;
+  }
   const page = await browser.newPage();
   page.setDefaultTimeout(300000);
-  const file = resolve(root, 'legacy/whole_song.mp3');
-  await readFile(file);
   await page.goto(base, { waitUntil: 'domcontentloaded' });
   await page.evaluate(() => {
     const blob = new Blob(
@@ -147,7 +175,7 @@ async function timeLongFile(browser) {
   console.log(
     JSON.stringify(
       {
-        file: 'legacy/whole_song.mp3',
+        file: 'local-samples/whole_song.mp3',
         seconds: Number(elapsed.toFixed(1)),
         status,
         staffDrawMs: Number(drawMs),

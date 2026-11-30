@@ -1,7 +1,9 @@
 import type { NotePoint } from './metrics';
 
 /**
- * Reference for `public/short_fiddle_part.mp3`.
+ * Reference for a private fiddle clip at `local-samples/short_fiddle_part.mp3`.
+ * That file is gitignored and is not part of the site. The eval skips this
+ * clip when the file is absent.
  *
  * Derived from the strongest spectral peak between 247 Hz and 950 Hz
  * (4096-point FFT, hop 512 at 22050 Hz, 3-frame median). Segments shorter

@@ -15,15 +15,15 @@ npm run dev
 
 `npm test` runs the unit tests. `npm run build` typechecks and writes a static site to `dist/`, including `dist/models/basic-pitch/` and `dist/vendor/tfjs/`. `npm run preview` serves that build.
 
-Open the dev server. The sample clip loads, the spectrogram draws, and transcription starts on its own. The first run fetches the model (about 700 KB of weights) and the WASM engine (about 370 KB) from this site. After that they stay in the browser cache. TensorFlow.js itself is a separate script that loads only when transcription starts, not with the first paint.
+Open the dev server. A short synthesized melody loads, the spectrogram draws, and transcription starts on its own. The first run fetches the model (about 700 KB of weights) and the WASM engine (about 370 KB) from this site. After that they stay in the browser cache. TensorFlow.js itself is a separate script that loads only when transcription starts, not with the first paint.
 
 Space toggles playback. Arrow keys nudge the selected note, or seek when nothing is selected. Shift plus left or right changes the selected note's length. Ctrl or Command+Z undoes an edit. The same list is under Keyboard shortcuts on the page.
 
-`npm run eval` scores the transcriber. Build and start the preview first (`npm run build && npm run preview`), then in another terminal run `npm run eval`. It drives headless Chrome against the preview, transcribes the fiddle clip and three synthesized takes, and prints onset-and-pitch precision and recall. `npm run eval -- --long` also times `legacy/whole_song.mp3`, which is still not part of the site.
+`npm run eval` scores the transcriber. Build and start the preview first (`npm run build && npm run preview`), then in another terminal run `npm run eval`. It drives headless Chrome against the preview and prints onset-and-pitch precision and recall for three synthesized takes. If `local-samples/short_fiddle_part.mp3` is present it scores that clip too; if the file is missing, that clip is skipped. `npm run eval -- --long` times `local-samples/whole_song.mp3` when that file is present and skips the timing when it is not. Both paths are gitignored. The site does not serve them.
 
 ## What works
 
-- The bundled `short_fiddle_part.mp3` sample (about 9 seconds), plus a Double-stop button that synthesizes A4 and E5 together.
+- A Sample melody button that synthesizes a short original phrase with double-stops, plus a Double-stop button that synthesizes A4 and E5 together. No recorded audio is bundled.
 - Choosing a local audio file, or dropping one on the page. The browser decodes it with `decodeAudioData` (MP3, WAV, OGG, FLAC, M4A, and the other formats that browser supports).
 - Importing a direct audio URL with `fetch`. If the host does not send CORS headers, the page says so instead of failing silently.
 - Play, pause, and seek. The time ruler under the spectrogram seeks. The playhead moves with playback, and the note under it is highlighted on the spectrogram and on the staff. On a long score the staff scrolls to the system that contains the playhead.
@@ -42,7 +42,7 @@ Checked in headless Chrome against the production build, with the model and WASM
 
 The defaults are unchanged: onset 0.5, frame 0.3, minimum length 128 ms, ghost suppression on, G3 and up. They were not retuned to chase one clip. The synthesized takes below are exact at those defaults, so there was nothing to gain by moving a threshold.
 
-On `short_fiddle_part.mp3` the result is 29 notes, no chords, and one voice, in B minor at 120 BPM. The held E4 and the other lower partials that used to make a second voice are gone. The staff is a single line. Against a reference transcribed from the strongest spectral peak in the fiddle range (23 notes, one hand edit where vibrato had split an F#5), onset-and-pitch recall is 0.87 and precision is 0.69 at a 200 ms onset tolerance (20 of 23 reference notes, 29 hypotheses). At 100 ms those fall to 0.35 and 0.28, because this take is legato and the reference onsets sit earlier than the model's. It is still a draft: a few extra pitches remain in the line. B minor is the estimate after the lower notes were removed; E minor was the earlier guess. The key control overrides either one.
+A private fiddle clip can be scored from `local-samples/short_fiddle_part.mp3`. That recording is not in this repository and is not published. When it was scored locally the result was 29 notes, no chords, and one voice, in B minor at 120 BPM. The held E4 and the other lower partials that used to make a second voice are gone. The staff is a single line. Against a reference transcribed from the strongest spectral peak in the fiddle range (23 notes, one hand edit where vibrato had split an F#5), onset-and-pitch recall is 0.87 and precision is 0.69 at a 200 ms onset tolerance (20 of 23 reference notes, 29 hypotheses). At 100 ms those fall to 0.35 and 0.28, because this take is legato and the reference onsets sit earlier than the model's. It is still a draft: a few extra pitches remain in the line. B minor is the estimate after the lower notes were removed; E minor was the earlier guess. The key control overrides either one. Without the local file, `npm run eval` reports the fiddle clip as skipped and still scores the synthesized takes.
 
 The evaluation also synthesizes three bowed takes (a rolled-off sawtooth, not a stack of sines) and scores them at a 100 ms onset tolerance:
 
@@ -54,7 +54,7 @@ The evaluation also synthesizes three bowed takes (a rolled-off sawtooth, not a 
 
 The Double-stop button still uses the older A4+E5 tone. It comes back as 9 notes and 1 chord, in one voice, at an estimated 137 BPM. The opening double-stop is kept. Neighboring wobble from that tone is still there to delete on the spectrogram.
 
-`legacy/whole_song.mp3` is 5:59 and is not shipped. In the same headless run the page's timers were: decode 0.6 s, mono mix 0.1 s, spectrogram about 1.3 s, transcription 32 s including the first model load, staff draw 1.3 s. The run reported 747 notes, 35 chords, and 2 voices, in G major at 120 BPM. Seeking to the middle moved the staff by about 20,500 pixels. The JS heap was about 500 MB and the tab finished. The spectrogram is still capped at 4096 pixels wide, so a long file scrolls instead of allocating a giant bitmap.
+A longer private recording can be timed from `local-samples/whole_song.mp3` (`npm run eval -- --long`). It is not in this repository. When that file was timed locally the page's timers were: decode 0.6 s, mono mix 0.1 s, spectrogram about 1.3 s, transcription 32 s including the first model load, staff draw 1.3 s, for a 5:59 file. The run reported 747 notes, 35 chords, and 2 voices, in G major at 120 BPM. Seeking to the middle moved the staff by about 20,500 pixels. The JS heap was about 500 MB and the tab finished. The spectrogram is still capped at 4096 pixels wide, so a long file scrolls instead of allocating a giant bitmap.
 
 Changing the onset, frame, or minimum-length controls replaces the current note list from the saved model output. Undo once to get an edited list back.
 
@@ -65,7 +65,7 @@ Changing the onset, frame, or minimum-length controls replaces the current note 
 - Clean engraving. There is no beaming choice beyond what VexFlow does, no pickup-bar detection, and no swing. Ties stop at a system break.
 - YouTube, unless you run the optional helper below. A static page cannot download YouTube audio by itself.
 
-`legacy/whole_song.mp3` is the old longer recording. It is not copied into the site. The Pages workflow fails the build if that file shows up in `dist/`.
+Recorded audio is not copied into the site. `npm run build` fails if any `.mp3` outside the generated-sample allowlist in `scripts/distAudio.mjs` shows up in `dist/`. The allowlist is empty: the demo melody is synthesized in the page, so the build publishes no `.mp3` files. The Pages workflow runs the same check.
 
 ## YouTube and other blocked URLs
 
@@ -135,7 +135,7 @@ Visitors whose timezone or language looks like the EU, EEA, or UK get a short ch
 
 ## GitHub Pages
 
-The workflow `.github/workflows/pages.yml` runs tests, builds with Vite `base: './'` (so the site works in a project subdirectory), checks that the model weights and WASM binaries are in `dist/`, checks that `dist/ads.txt` is the AdSense record, and deploys `dist/` to Pages on every push to `master`.
+The workflow `.github/workflows/pages.yml` runs tests, builds with Vite `base: './'` (so the site works in a project subdirectory), checks that the model weights and WASM binaries are in `dist/`, checks that `dist/ads.txt` is the AdSense record, checks that no unlisted `.mp3` was emitted, and deploys `dist/` to Pages on every push to `master`.
 
 Before the first deploy, in the repository settings:
 

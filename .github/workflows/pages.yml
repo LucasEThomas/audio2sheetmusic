@@ -26,12 +26,10 @@ jobs:
       - run: npm ci
       - run: npm test
       - run: npm run build
-      - name: Keep unused source audio out of the site
+      - name: Keep recordings out of the site
+        run: node scripts/distAudio.mjs
+      - name: Keep the ad record and the workers separate
         run: |
-          if [ -e dist/whole_song.mp3 ] || [ -e dist/legacy/whole_song.mp3 ]; then
-            echo "legacy/whole_song.mp3 must not be published"
-            exit 1
-          fi
           test -s dist/ads.txt
           grep -qx 'google.com, pub-6828196274457512, DIRECT, f08c47fec0942fa0' dist/ads.txt
           if grep -R -E 'googlesyndication|adsbygoogle|ca-pub-' dist/assets/worker-*.js; then
